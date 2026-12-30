@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>PiaVM + Lightweight Charts v5</title>
+    <style>
+      body { margin: 0; font-family: system-ui, sans-serif; background: #131722; color: #d1d4dc; }
+      #chart { width: 100vw; height: 100vh; }
+    </style>
+    <script src="https://unpkg.com/lightweight-charts@5/dist/lightweight-charts.standalone.production.js"></script>
+  </head>
+  <body>
+    <div id="chart"></div>
+    <script type="module">
+      // Replace the import URL with your built wasm-pack output and @orpia/piavm bundle.
+      import {
+        PiaLwcOverlay,
+        PiaVmClient,
+        barsToLwcCandlesticks,
+      } from "../dist/index.js";
+
+      const bars = [
+        { timestamp: 1700000000, open: 99.5, high: 102, low: 98, close: 100, volume: 1000 },
+        { timestamp: 1700003600, open: 100, high: 105, low: 99.5, close: 104, volume: 1200 },
+      ];
+
+      const { createChart, CandlestickSeries, LineSeries, createSeriesMarkers } =
+        window.LightweightCharts;
+      const chart = createChart(document.getElementById("chart"), {
+        autoSize: true,
+        layout: { background: { color: "#131722" }, textColor: "#d1d4dc" },
+      });
+
+      const candleSeries = chart.addSeries(CandlestickSeries);
+      candleSeries.setData(barsToLwcCandlesticks(bars));
+
+      const overlay = new PiaLwcOverlay({
+        chart,
+        candleSeries,
+        lineSeriesType: LineSeries,
+        createSeriesMarkers,
+      });
+
+      // After initializing wasm-bindgen output into `wasmModule`:
+      // const client = new PiaVmClient(wasmModule);
+      // const result = client.runScript(scriptSource, "pine", bars);
+      // overlay.applyResult(result, bars);
+      window.piavmDemo = { chart, candleSeries, overlay, PiaVmClient };
+    </script>
+  </body>
+</html>

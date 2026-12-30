@@ -1,0 +1,36 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/piavm-abi",
+    "crates/piavm-ir",
+    "crates/piavm-vm",
+    "crates/piavm-dsl",
+    "crates/piavm-pine",
+    "crates/piavm-wasm",
+    "crates/piavm-egui-charts",
+    "crates/piavm-cli",
+]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/orpia-labs/piavm"
+authors = ["Orpia Labs"]
+keywords = ["trading", "backtesting", "vm", "bytecode", "finance"]
+categories = ["finance", "compilers", "wasm"]
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+chrono = "0.4"
+ecolor = "0.37"
+egui-charts = { git = "https://github.com/userFRM/egui-charts", branch = "main", default-features = false }
+wasm-bindgen = "0.2"
+
+piavm-abi = { path = "crates/piavm-abi", version = "0.2.0" }
+piavm-ir = { path = "crates/piavm-ir", version = "0.2.0" }
+piavm-vm = { path = "crates/piavm-vm", version = "0.2.0" }
+piavm-dsl = { path = "crates/piavm-dsl", version = "0.2.0" }
+piavm-pine = { path = "crates/piavm-pine", version = "0.2.0" }

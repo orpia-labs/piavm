@@ -1,0 +1,22 @@
+[package]
+name = "piavm-cli"
+description = "Command-line checker, disassembler, and backtest runner for PiaVM"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[[bin]]
+name = "piavm"
+path = "src/main.rs"
+
+[dependencies]
+piavm-abi = { workspace = true }
+piavm-ir = { workspace = true }
+piavm-vm = { workspace = true }
+piavm-dsl = { workspace = true }
+piavm-pine = { workspace = true }
+serde_json = { workspace = true }

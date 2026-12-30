@@ -1,0 +1,25 @@
+[package]
+name = "piavm-egui-charts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "egui-charts integration adapter for PiaVM indicators, signals, and strategy reports"
+
+[features]
+default = []
+widget = ["egui-charts/widget"]
+
+[dependencies]
+piavm-abi = { workspace = true }
+piavm-ir = { workspace = true }
+piavm-vm = { workspace = true }
+piavm-dsl = { workspace = true }
+piavm-pine = { workspace = true }
+egui-charts = { workspace = true }
+ecolor = { workspace = true }
+chrono = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }

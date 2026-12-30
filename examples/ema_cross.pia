@@ -1,0 +1,15 @@
+# Native PiaScript EMA Crossover Strategy with ATR Risk Brackets
+
+fast = ema(close, 5)
+slow = ema(close, 12)
+volatility = atr(14)
+
+plot(fast, title="Fast EMA (5)", color="#08a88a")
+plot(slow, title="Slow EMA (12)", color="#f5b749")
+
+if crossover(fast, slow):
+    buy(2, sl=close - 2.0 * volatility, tp=close + 3.0 * volatility)
+    alert("Bullish EMA crossover")
+
+if crossunder(fast, slow):
+    close(comment="EMA reverse exit")

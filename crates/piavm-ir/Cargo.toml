@@ -1,0 +1,14 @@
+[package]
+name = "piavm-ir"
+description = "Typed trading IR, static anti-look-ahead validator, bytecode ISA, and compiler for PiaVM"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+piavm-abi = { workspace = true }
+serde = { workspace = true }

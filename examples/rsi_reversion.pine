@@ -1,0 +1,18 @@
+//@version=5
+strategy("RSI Mean Reversion", overlay=false)
+
+len = input.int(7, "RSI Length")
+oversold = input.float(35.0, "Oversold")
+overbought = input.float(65.0, "Overbought")
+
+r = ta.rsi(close, len)
+plot(r, title="RSI", color=color.blue)
+hline(oversold, title="Oversold", color=color.green)
+hline(overbought, title="Overbought", color=color.red)
+
+if ta.crossover(r, oversold)
+    strategy.entry("Long", strategy.long, qty=2)
+    strategy.exit("Bracket", "Long", stop=close - 5.0, limit=close + 10.0)
+
+if ta.crossunder(r, overbought)
+    strategy.close("Long")
