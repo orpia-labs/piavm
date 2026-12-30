@@ -1,0 +1,18 @@
+[workspace]
+
+[package]
+name = "guest-rust-ema"
+version = "0.3.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+piavm-guest-sdk = { path = "../../crates/piavm-guest-sdk" }
+
+[profile.release]
+opt-level = "z"
+lto = true
+panic = "abort"

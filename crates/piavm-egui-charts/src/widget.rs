@@ -47,7 +47,8 @@ pub fn attach_script_to_chart(
     };
 
     let series_id = chart.add_indicator(Box::new(indicator));
-    chart.set_signal_source(Some(Arc::clone(&signal_source)));
+    let signal_trait: Arc<dyn egui_charts::services::Signals> = signal_source.clone();
+    chart.set_signal_source(Some(signal_trait));
 
     Ok(PiaChartAttachment {
         series_id,

@@ -1,0 +1,1 @@
+C:\Users\wign\Desktop\piavm\examples\guest-rust-ema\target\wasm32-unknown-unknown\release\guest_rust_ema.wasm: C:\Users\wign\Desktop\piavm\crates\piavm-guest-sdk\src\lib.rs C:\Users\wign\Desktop\piavm\examples\guest-rust-ema\src\lib.rs

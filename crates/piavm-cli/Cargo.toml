@@ -19,4 +19,5 @@ piavm-ir = { workspace = true }
 piavm-vm = { workspace = true }
 piavm-dsl = { workspace = true }
 piavm-pine = { workspace = true }
+piavm-plugin = { workspace = true }
 serde_json = { workspace = true }

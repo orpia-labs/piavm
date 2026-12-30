@@ -87,8 +87,10 @@ mod tests {
 
         let pane = indicator.pane();
         assert_eq!(pane.levels.len(), 2);
-        assert!((pane.levels[0].0 - 70.0).abs() < 1e-9);
-        assert!((pane.levels[1].0 - 30.0).abs() < 1e-9);
+        assert!((pane.levels[0].0 - 35.0).abs() < 1e-9);
+        assert_eq!(pane.levels[0].2, "Oversold");
+        assert!((pane.levels[1].0 - 65.0).abs() < 1e-9);
+        assert_eq!(pane.levels[1].2, "Overbought");
 
         assert!(!indicator.signals("RSI").is_empty());
         assert!(!indicator.markers().is_empty());

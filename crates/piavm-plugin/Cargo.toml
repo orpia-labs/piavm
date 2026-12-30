@@ -1,0 +1,18 @@
+[package]
+name = "piavm-plugin"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Sandboxed fuel-metered Wasmtime guest plugin runner for PiaVM ABI v1"
+
+[dependencies]
+piavm-abi = { workspace = true }
+piavm-vm = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+wasmtime = { workspace = true }
+
+[dev-dependencies]
+wat = { workspace = true }

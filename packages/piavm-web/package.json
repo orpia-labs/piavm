@@ -1,6 +1,6 @@
 {
   "name": "@orpia/piavm",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "type": "module",
   "license": "MIT OR Apache-2.0",
   "description": "WebAssembly client and Lightweight Charts v5 adapter for PiaVM",
