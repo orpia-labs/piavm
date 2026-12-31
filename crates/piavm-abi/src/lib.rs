@@ -259,6 +259,43 @@ pub struct ChartLabel {
     pub size: LabelSize,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChartPoint {
+    pub time: i64,
+    pub price: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChartDrawing {
+    pub id: u32,
+    pub tool: String,
+    pub points: Vec<ChartPoint>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fill_color: Option<String>,
+    #[serde(default)]
+    pub line_style: LineStyle,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stroke_width: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font_size: Option<f32>,
+    #[serde(default)]
+    pub extend: ExtendMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closed: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border: Option<bool>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BarColor {
     pub index: usize,
@@ -392,6 +429,8 @@ pub struct ExecutionResult {
     #[serde(default)]
     pub labels: Vec<ChartLabel>,
     #[serde(default)]
+    pub drawings: Vec<ChartDrawing>,
+    #[serde(default)]
     pub bar_colors: Vec<BarColor>,
     pub signals: Vec<Signal>,
     pub alerts: Vec<Alert>,
@@ -411,6 +450,7 @@ impl ExecutionResult {
             lines: Vec::new(),
             boxes: Vec::new(),
             labels: Vec::new(),
+            drawings: Vec::new(),
             bar_colors: Vec::new(),
             signals: Vec::new(),
             alerts: Vec::new(),

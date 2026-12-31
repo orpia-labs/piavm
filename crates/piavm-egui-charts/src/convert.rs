@@ -49,9 +49,10 @@ pub fn from_piavm_bars(bars: &[piavm_abi::Bar]) -> Vec<egui_charts::model::Bar> 
     bars.iter().map(from_piavm_bar).collect()
 }
 
-/// Parses hex (`#RGB`, `#RRGGBB`, `#RRGGBBAA`) and common Pine/CSS color names into `Color32`.
-pub fn parse_color(raw: &str) -> Color32 {
-    let default = Color32::from_rgb(0x29, 0x62, 0xFF);
+/// Parses hex (`#RGB`, `#RRGGBB`, `#RRGGBBAA`) and common Pine/CSS color names directly
+/// into unmultiplied `[r, g, b, a]` bytes without premultiplied `Color32` round-tripping.
+pub fn parse_rgba_unmultiplied(raw: &str) -> [u8; 4] {
+    let default = [0x29, 0x62, 0xFF, 0xFF];
     let trimmed = raw.trim();
     if let Some(hex) = trimmed.strip_prefix('#') {
         match hex.len() {
@@ -60,7 +61,7 @@ pub fn parse_color(raw: &str) -> Color32 {
                 let g = u8::from_str_radix(&hex[1..2], 16).ok();
                 let b = u8::from_str_radix(&hex[2..3], 16).ok();
                 if let (Some(r), Some(g), Some(b)) = (r, g, b) {
-                    return Color32::from_rgb(r * 17, g * 17, b * 17);
+                    return [r * 17, g * 17, b * 17, 0xFF];
                 }
             }
             6 => {
@@ -68,7 +69,7 @@ pub fn parse_color(raw: &str) -> Color32 {
                 let g = u8::from_str_radix(&hex[2..4], 16).ok();
                 let b = u8::from_str_radix(&hex[4..6], 16).ok();
                 if let (Some(r), Some(g), Some(b)) = (r, g, b) {
-                    return Color32::from_rgb(r, g, b);
+                    return [r, g, b, 0xFF];
                 }
             }
             8 => {
@@ -77,7 +78,7 @@ pub fn parse_color(raw: &str) -> Color32 {
                 let b = u8::from_str_radix(&hex[4..6], 16).ok();
                 let a = u8::from_str_radix(&hex[6..8], 16).ok();
                 if let (Some(r), Some(g), Some(b), Some(a)) = (r, g, b, a) {
-                    return Color32::from_rgba_unmultiplied(r, g, b, a);
+                    return [r, g, b, a];
                 }
             }
             _ => {}
@@ -86,23 +87,30 @@ pub fn parse_color(raw: &str) -> Color32 {
     }
 
     match trimmed.to_ascii_lowercase().as_str() {
-        "green" => Color32::from_rgb(0x08, 0x99, 0x81),
-        "red" => Color32::from_rgb(0xF2, 0x36, 0x45),
-        "blue" => Color32::from_rgb(0x29, 0x62, 0xFF),
-        "orange" => Color32::from_rgb(0xFF, 0x98, 0x00),
-        "purple" => Color32::from_rgb(0x9C, 0x27, 0xB0),
-        "teal" => Color32::from_rgb(0x00, 0x89, 0x7B),
-        "yellow" => Color32::from_rgb(0xFF, 0xEB, 0x3B),
-        "white" => Color32::WHITE,
-        "black" => Color32::BLACK,
-        "gray" | "grey" => Color32::from_rgb(0x78, 0x7B, 0x86),
-        "aqua" => Color32::from_rgb(0x00, 0xBC, 0xD4),
-        "lime" => Color32::from_rgb(0x00, 0xE6, 0x76),
-        "maroon" => Color32::from_rgb(0x88, 0x0E, 0x4F),
-        "navy" => Color32::from_rgb(0x1A, 0x23, 0x7E),
-        "olive" => Color32::from_rgb(0x80, 0x80, 0x00),
-        "silver" => Color32::from_rgb(0xB2, 0xB5, 0xBE),
-        "fuchsia" => Color32::from_rgb(0xE0, 0x40, 0xFB),
+        "green" => [0x08, 0x99, 0x81, 0xFF],
+        "red" => [0xF2, 0x36, 0x45, 0xFF],
+        "blue" => [0x29, 0x62, 0xFF, 0xFF],
+        "orange" => [0xFF, 0x98, 0x00, 0xFF],
+        "purple" => [0x9C, 0x27, 0xB0, 0xFF],
+        "teal" => [0x00, 0x89, 0x7B, 0xFF],
+        "yellow" => [0xFF, 0xEB, 0x3B, 0xFF],
+        "white" => [0xFF, 0xFF, 0xFF, 0xFF],
+        "black" => [0x00, 0x00, 0x00, 0xFF],
+        "gray" | "grey" => [0x78, 0x7B, 0x86, 0xFF],
+        "aqua" => [0x00, 0xBC, 0xD4, 0xFF],
+        "lime" => [0x00, 0xE6, 0x76, 0xFF],
+        "maroon" => [0x88, 0x0E, 0x4F, 0xFF],
+        "navy" => [0x1A, 0x23, 0x7E, 0xFF],
+        "olive" => [0x80, 0x80, 0x00, 0xFF],
+        "silver" => [0xB2, 0xB5, 0xBE, 0xFF],
+        "fuchsia" => [0xE0, 0x40, 0xFB, 0xFF],
+        "transparent" | "none" => [0, 0, 0, 0],
         _ => default,
     }
+}
+
+/// Parses hex (`#RGB`, `#RRGGBB`, `#RRGGBBAA`) and common Pine/CSS color names into `Color32`.
+pub fn parse_color(raw: &str) -> Color32 {
+    let [r, g, b, a] = parse_rgba_unmultiplied(raw);
+    Color32::from_rgba_unmultiplied(r, g, b, a)
 }

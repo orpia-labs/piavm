@@ -13,7 +13,8 @@ pub mod signals;
 pub mod widget;
 
 pub use convert::{
-    from_piavm_bar, from_piavm_bars, parse_color, timestamp_to_utc, to_piavm_bar, to_piavm_bars,
+    from_piavm_bar, from_piavm_bars, parse_color, parse_rgba_unmultiplied, timestamp_to_utc,
+    to_piavm_bar, to_piavm_bars,
 };
 pub use indicator::PiaScriptIndicator;
 pub use report::to_egui_strategy_report;
@@ -22,7 +23,8 @@ pub use signals::{
 };
 #[cfg(feature = "widget")]
 pub use widget::{
-    apply_drawings_to_chart, apply_execution_to_chart, attach_script_to_chart, PiaChartAttachment,
+    apply_drawings_to_chart, apply_execution_to_chart, attach_script_to_chart,
+    resolve_drawing_tool, PiaChartAttachment,
 };
 
 #[cfg(test)]
@@ -128,5 +130,84 @@ mod tests {
         assert!(chart
             .indicators()
             .any(|(id, _)| id == attachment.series_id));
+    }
+
+    #[test]
+    fn parse_rgba_unmultiplied_preserves_translucent_bytes() {
+        assert_eq!(parse_rgba_unmultiplied("#3179f533"), [0x31, 0x79, 0xf5, 0x33]);
+        assert_eq!(parse_rgba_unmultiplied("#00ff684d"), [0x00, 0xff, 0x68, 0x4d]);
+        assert_eq!(parse_rgba_unmultiplied("#089981"), [0x08, 0x99, 0x81, 0xff]);
+        assert_eq!(parse_rgba_unmultiplied("transparent"), [0, 0, 0, 0]);
+        assert_eq!(parse_rgba_unmultiplied("#f0a"), [0xff, 0x00, 0xaa, 0xff]);
+    }
+
+    #[cfg(feature = "widget")]
+    #[test]
+    fn borderless_translucent_box_and_all_orca_drawings_attach_cleanly() {
+        use egui_charts::{config::DrawingToolType, model::BarData, Chart};
+        use piavm_abi::{BacktestConfig, ExecutionLimits};
+
+        let pia_bars: Vec<Bar> = serde_json::from_str(SAMPLE_BARS).unwrap();
+        let bars = from_piavm_bars(&pia_bars);
+        let mut chart = Chart::new(BarData::from_bars(bars));
+
+        // 1. Borderless translucent Pine box with extend.right
+        let pine = r#"//@version=5
+indicator("Box Test", overlay=true)
+if barstate.islast
+    box.new(chart.point.new(time[5], na, high), chart.point.new(time, na, low), xloc=xloc.bar_time, bgcolor=color.new(#3179f5, 80), border_color=na, extend=extend.right)
+"#;
+        let pine_bc = piavm_pine::compile(pine).expect("compile pine box test");
+        let pine_res = piavm_vm::run_bars(
+            &pine_bc,
+            &pia_bars,
+            &ExecutionLimits::default(),
+            &BacktestConfig::default(),
+        );
+        assert!(pine_res.success, "pine failed: {:?}", pine_res.diagnostics);
+        assert_eq!(pine_res.boxes.len(), 1);
+        let added = apply_drawings_to_chart(&mut chart, &pine_res);
+        assert_eq!(added, 1);
+        let d = &chart.drawings().drawings[0];
+        assert_eq!(d.tool_type, DrawingToolType::Rect);
+        assert_eq!(d.fill_color, Some([0x31, 0x79, 0xf5, 0x33]));
+        assert_eq!(d.color, [0, 0, 0, 0]);
+        assert!(d.stroke_width > 0.0);
+        assert!(d.extend_right);
+
+        // 2. Native PiaScript invoking diverse ORCA chart drawing tools
+        let dsl = r##"
+if barstate.islast:
+    draw.zone(pt(time[8], high[2]), pt(time, low[2]), fill=color.new("#3179f5", 76), extend=extend.right, text="OB")
+    draw.fib(pt(time[12], low[5]), pt(time, high[1]), color=color.blue)
+    draw.avwap(pt(time[10], close[10]), color=color.orange)
+    draw.channel(pt(time[12], low[6]), pt(time[4], high[2]), pt(time[8], high[1]), color=color.green)
+    draw.long_pos(pt(time[6], close[6]), pt(time, close[6] + 6.0), pt(time, close[6] - 3.0))
+    draw.table(pt(time, high), "Metric\tValue\nBias\tBullish", text_color=color.white)
+    draw.callout(pt(time[3], high[3]), pt(time, high[3] + 2.0), "Breakout")
+    draw.price_label(pt(time, high), color=color.red)
+    orca.draw("fixed_range_volume_profile", [pt(time[15], low[5]), pt(time, high[1])], color=color.aqua)
+"##;
+        let dsl_bc = piavm_dsl::compile(dsl).expect("compile dsl tools");
+        let dsl_res = piavm_vm::run_bars(
+            &dsl_bc,
+            &pia_bars,
+            &ExecutionLimits::default(),
+            &BacktestConfig::default(),
+        );
+        assert!(dsl_res.success, "dsl failed: {:?}", dsl_res.diagnostics);
+        assert_eq!(dsl_res.drawings.len(), 9);
+        let attached = apply_drawings_to_chart(&mut chart, &dsl_res);
+        assert_eq!(attached, 9, "expected all 9 ORCA drawings attached");
+        let tools: Vec<_> = chart.drawings().drawings.iter().map(|d| d.tool_type).collect();
+        assert!(tools.contains(&DrawingToolType::Rect));
+        assert!(tools.contains(&DrawingToolType::FibonacciRetracement));
+        assert!(tools.contains(&DrawingToolType::AnchoredVWAP));
+        assert!(tools.contains(&DrawingToolType::ParallelChannel));
+        assert!(tools.contains(&DrawingToolType::LongPos));
+        assert!(tools.contains(&DrawingToolType::Table));
+        assert!(tools.contains(&DrawingToolType::Callout));
+        assert!(tools.contains(&DrawingToolType::PriceLabel));
+        assert!(tools.contains(&DrawingToolType::FixedRangeVolumeProfile));
     }
 }

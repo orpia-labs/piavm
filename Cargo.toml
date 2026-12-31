@@ -15,7 +15,7 @@ members = [
 exclude = ["examples/guest-rust-ema"]
 
 [workspace.package]
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/orpia-labs/piavm"
@@ -34,10 +34,10 @@ wasm-bindgen = "0.2"
 wasmtime = { version = "48", default-features = false, features = ["cranelift", "runtime", "std"] }
 wat = { version = "1", default-features = false }
 
-piavm-abi = { path = "crates/piavm-abi", version = "0.4.0" }
-piavm-ir = { path = "crates/piavm-ir", version = "0.4.0" }
-piavm-vm = { path = "crates/piavm-vm", version = "0.4.0" }
-piavm-dsl = { path = "crates/piavm-dsl", version = "0.4.0" }
-piavm-pine = { path = "crates/piavm-pine", version = "0.4.0" }
-piavm-guest-sdk = { path = "crates/piavm-guest-sdk", version = "0.4.0" }
-piavm-plugin = { path = "crates/piavm-plugin", version = "0.4.0" }
+piavm-abi = { path = "crates/piavm-abi", version = "0.5.0" }
+piavm-ir = { path = "crates/piavm-ir", version = "0.5.0" }
+piavm-vm = { path = "crates/piavm-vm", version = "0.5.0" }
+piavm-dsl = { path = "crates/piavm-dsl", version = "0.5.0" }
+piavm-pine = { path = "crates/piavm-pine", version = "0.5.0" }
+piavm-guest-sdk = { path = "crates/piavm-guest-sdk", version = "0.5.0" }
+piavm-plugin = { path = "crates/piavm-plugin", version = "0.5.0" }

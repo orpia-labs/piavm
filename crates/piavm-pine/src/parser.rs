@@ -48,6 +48,8 @@ const STATIC_NAMESPACES: &[&str] = &[
     "request",
     "table",
     "polyline",
+    "orca",
+    "draw",
 ];
 
 pub fn parse_tokens(tokens: &[Token]) -> Result<Program, Vec<Diagnostic>> {
@@ -63,6 +65,7 @@ pub fn parse_tokens(tokens: &[Token]) -> Result<Program, Vec<Diagnostic>> {
             max_lines_count: 500,
             max_boxes_count: 500,
             max_labels_count: 500,
+            max_drawings_count: 500,
         },
         known_types,
         known_udts: HashSet::new(),
@@ -224,6 +227,10 @@ fn is_host_namespace_call(name: &str) -> bool {
         || name.starts_with("chart.point.")
         || name.starts_with("str.")
         || name.starts_with("timeframe.")
+        || name.starts_with("orca.")
+        || name.starts_with("draw.")
+        || name == "pt"
+        || name == "pt_bar"
         || name == "color.new"
         || name == "color.rgb"
         || name == "color.from_gradient"
@@ -1589,6 +1596,13 @@ impl<'a> Parser<'a> {
                             span: tok.span,
                         });
                     }
+                    if matches!(name.as_str(), "pt" | "pt_bar") {
+                        return Some(Expr::HostCall {
+                            callee: name,
+                            args,
+                            span: tok.span,
+                        });
+                    }
                     if is_ta_or_math(&name) {
                         let expr_args = args.into_iter().map(|a| a.expr).collect();
                         return Some(Expr::Call {
@@ -1828,5 +1842,30 @@ plot(close)
 "#;
         let errs = compile(src).expect_err("must reject table.new");
         assert!(errs.iter().any(|d| d.code == "E4001"));
+    }
+
+    #[test]
+    fn supports_orca_and_draw_host_calls_in_pine() {
+        let src = r#"
+//@version=5
+indicator("Hybrid", overlay=true)
+if barstate.islast
+    line.new(time[3], high[3], time, high, xloc=xloc.bar_time, color=color.green)
+    draw.fib(pt(time[5], low[5]), pt(time, high), color=color.blue)
+    orca.draw("rect", [pt(time[4], high), pt(time, low)], fill=color.new(#3179f5, 80), extend=extend.right)
+"#;
+        let bc = compile(src).expect("compile hybrid pine");
+        let res = run_bars(
+            &bc,
+            &sample_bars(),
+            &ExecutionLimits::default(),
+            &BacktestConfig::default(),
+        );
+        assert!(res.success, "exec failed: {:?}", res.diagnostics);
+        assert_eq!(res.lines.len(), 1);
+        assert_eq!(res.drawings.len(), 2);
+        assert_eq!(res.drawings[0].tool, "fibonacci_retracement");
+        assert_eq!(res.drawings[1].tool, "rect");
+        assert_eq!(res.drawings[1].fill_color.as_deref(), Some("#3179f533"));
     }
 }

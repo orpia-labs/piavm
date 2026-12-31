@@ -3,8 +3,8 @@
 use std::collections::HashMap;
 
 use piavm_abi::{
-    Alert, BacktestConfig, Bar, BarColor, ChartBox, ChartLabel, ChartLine, Diagnostic,
-    ExecutionLimits, ExecutionResult, HLine, Plot, Signal, Span, VmMetrics,
+    Alert, BacktestConfig, Bar, BarColor, ChartBox, ChartDrawing, ChartLabel, ChartLine,
+    Diagnostic, ExecutionLimits, ExecutionResult, HLine, Plot, Signal, Span, VmMetrics,
 };
 use piavm_ir::{BinaryOp, BuiltinSeries, BytecodeProgram, MathOp, OpCode, UnaryOp};
 
@@ -104,6 +104,7 @@ impl VmSession {
             program.meta.max_lines_count,
             program.meta.max_boxes_count,
             program.meta.max_labels_count,
+            program.meta.max_drawings_count,
         );
         Ok(Self {
             program,
@@ -138,7 +139,14 @@ impl VmSession {
         &self.bar_colors
     }
 
-    pub fn export_drawings(&self) -> (Vec<ChartLine>, Vec<ChartBox>, Vec<ChartLabel>) {
+    pub fn export_drawings(
+        &self,
+    ) -> (
+        Vec<ChartLine>,
+        Vec<ChartBox>,
+        Vec<ChartLabel>,
+        Vec<ChartDrawing>,
+    ) {
         self.heap.export_drawings(&self.bars, self.bar_interval_secs)
     }
 
@@ -163,6 +171,7 @@ impl VmSession {
         let prev_close = self.bars.last().map(|b| b.close);
         let prev_ts = self.bars.last().map(|b| b.timestamp);
         self.bars.push(*bar);
+        self.heap.set_current_bar(*bar);
         self.htf_store.push_base_bar(bar);
 
         let mut current_vars = vec![Value::Na; self.program.var_names.len()];
@@ -773,6 +782,7 @@ pub fn run_bars(
                     lines: Vec::new(),
                     boxes: Vec::new(),
                     labels: Vec::new(),
+                    drawings: Vec::new(),
                     bar_colors: Vec::new(),
                     signals: Vec::new(),
                     alerts: Vec::new(),
@@ -798,7 +808,7 @@ pub fn run_bars(
             values,
         })
         .collect();
-    let (lines, boxes, labels) = session.export_drawings();
+    let (lines, boxes, labels, drawings) = session.export_drawings();
     let backtest = simulate_backtest(bars, &all_signals, backtest_cfg);
 
     ExecutionResult {
@@ -811,6 +821,7 @@ pub fn run_bars(
         lines,
         boxes,
         labels,
+        drawings,
         bar_colors: session.bar_colors().to_vec(),
         signals: all_signals,
         alerts: all_alerts,

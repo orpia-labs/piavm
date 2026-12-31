@@ -239,31 +239,71 @@ impl<'a> Parser<'a> {
             }
             TokenKind::For => {
                 let kw = self.advance();
-                let var = match self.advance().kind {
-                    TokenKind::Ident(n) => n,
-                    _ => {
-                        self.errors.push(Diagnostic::error(
-                            "E0104",
-                            "Expected loop variable name after 'for'",
-                            Some(kw.span),
-                        ));
-                        return None;
+                let (index_var, item_var) = if self.check(&TokenKind::LBracket) {
+                    self.advance();
+                    let idx_name = match self.advance().kind {
+                        TokenKind::Ident(n) => n,
+                        _ => {
+                            self.errors.push(Diagnostic::error(
+                                "E0104",
+                                "Expected index variable name in for [idx, item] loop",
+                                Some(kw.span),
+                            ));
+                            return None;
+                        }
+                    };
+                    self.expect(TokenKind::Comma, "Expected ',' in for [idx, item] loop")?;
+                    let item_name = match self.advance().kind {
+                        TokenKind::Ident(n) => n,
+                        _ => {
+                            self.errors.push(Diagnostic::error(
+                                "E0104",
+                                "Expected item variable name in for [idx, item] loop",
+                                Some(kw.span),
+                            ));
+                            return None;
+                        }
+                    };
+                    self.expect(TokenKind::RBracket, "Expected ']' in for [idx, item] loop")?;
+                    (Some(idx_name), item_name)
+                } else {
+                    match self.advance().kind {
+                        TokenKind::Ident(n) => (None, n),
+                        _ => {
+                            self.errors.push(Diagnostic::error(
+                                "E0104",
+                                "Expected loop variable name after 'for'",
+                                Some(kw.span),
+                            ));
+                            return None;
+                        }
                     }
                 };
                 self.expect(TokenKind::In, "Expected 'in' in for loop")?;
-                let start = self.parse_expr()?;
-                self.expect(TokenKind::DotDot, "Expected '..' range operator in for loop")?;
-                let end = self.parse_expr()?;
-                let body = self.parse_block()?;
-                Some(Stmt::ForRange {
-                    var,
-                    start,
-                    end,
-                    step: None,
-                    inclusive: false,
-                    body,
-                    span: kw.span,
-                })
+                let first = self.parse_expr()?;
+                if index_var.is_none() && self.check(&TokenKind::DotDot) {
+                    self.advance();
+                    let end = self.parse_expr()?;
+                    let body = self.parse_block()?;
+                    Some(Stmt::ForRange {
+                        var: item_var,
+                        start: first,
+                        end,
+                        step: None,
+                        inclusive: false,
+                        body,
+                        span: kw.span,
+                    })
+                } else {
+                    let body = self.parse_block()?;
+                    Some(Stmt::ForEach {
+                        index_var,
+                        elem_var: item_var,
+                        iterable: first,
+                        body,
+                        span: kw.span,
+                    })
+                }
             }
             TokenKind::Return => {
                 let kw = self.advance();
@@ -567,15 +607,66 @@ impl<'a> Parser<'a> {
                 self.expect(TokenKind::RParen, "Expected ')'")?;
                 Some(inner)
             }
+            TokenKind::LBracket => {
+                let mut items = Vec::new();
+                while !self.at_eof() && !self.check(&TokenKind::RBracket) {
+                    items.push(self.parse_expr()?);
+                    if self.check(&TokenKind::Comma) {
+                        self.advance();
+                    } else {
+                        break;
+                    }
+                }
+                self.expect(TokenKind::RBracket, "Expected ']' to close array literal")?;
+                Some(Expr::ArrayLit(items, tok.span))
+            }
             TokenKind::Ident(name) => {
                 if self.check(&TokenKind::LParen) {
                     let args = self.parse_call_args()?;
-                    let expr_args = args.into_iter().map(|a| a.expr).collect();
-                    Some(Expr::Call {
-                        callee: name,
-                        args: expr_args,
-                        span: tok.span,
-                    })
+                    if is_dsl_host_call(&name) {
+                        Some(Expr::HostCall {
+                            callee: name,
+                            args,
+                            span: tok.span,
+                        })
+                    } else if let Some((obj, method)) = name.rsplit_once('.') {
+                        if piavm_ir::TaOp::from_name(&name).is_some()
+                            || piavm_ir::MathOp::from_name(&name).is_some()
+                        {
+                            if args.iter().any(|a| a.name.is_some()) {
+                                Some(Expr::CallKw {
+                                    callee: name,
+                                    args,
+                                    span: tok.span,
+                                })
+                            } else {
+                                Some(Expr::Call {
+                                    callee: name,
+                                    args: args.into_iter().map(|a| a.expr).collect(),
+                                    span: tok.span,
+                                })
+                            }
+                        } else {
+                            Some(Expr::MethodCall {
+                                object: Box::new(Expr::Var(obj.to_string(), tok.span)),
+                                method: method.to_string(),
+                                args,
+                                span: tok.span,
+                            })
+                        }
+                    } else if args.iter().any(|a| a.name.is_some()) {
+                        Some(Expr::CallKw {
+                            callee: name,
+                            args,
+                            span: tok.span,
+                        })
+                    } else {
+                        Some(Expr::Call {
+                            callee: name,
+                            args: args.into_iter().map(|a| a.expr).collect(),
+                            span: tok.span,
+                        })
+                    }
                 } else if self.check(&TokenKind::LBracket) {
                     self.advance();
                     let offset = self.parse_expr()?;
@@ -583,6 +674,17 @@ impl<'a> Parser<'a> {
                     Some(Expr::SeriesIndex {
                         target: name,
                         offset: Box::new(offset),
+                        span: tok.span,
+                    })
+                } else if let Some(sym) = resolve_dsl_constant(&name) {
+                    Some(Expr::Str(sym.to_string(), tok.span))
+                } else if name.contains('.')
+                    && piavm_ir::BuiltinSeries::from_name(&name).is_none()
+                {
+                    let (obj, field) = name.rsplit_once('.').unwrap();
+                    Some(Expr::Field {
+                        object: Box::new(Expr::Var(obj.to_string(), tok.span)),
+                        field: field.to_string(),
                         span: tok.span,
                     })
                 } else {
@@ -598,6 +700,70 @@ impl<'a> Parser<'a> {
                 None
             }
         }
+    }
+}
+
+fn is_dsl_host_call(name: &str) -> bool {
+    name.starts_with("orca.")
+        || name.starts_with("draw.")
+        || name.starts_with("line.")
+        || name.starts_with("box.")
+        || name.starts_with("label.")
+        || name.starts_with("array.")
+        || name.starts_with("chart.point.")
+        || name.starts_with("color.")
+        || name.starts_with("str.")
+        || name.starts_with("timeframe.")
+        || name == "pt"
+        || name == "pt_bar"
+}
+
+fn resolve_dsl_constant(name: &str) -> Option<&'static str> {
+    match name {
+        // Xloc
+        "xloc.bar_index" => Some("bar_index"),
+        "xloc.bar_time" => Some("bar_time"),
+        // Extend
+        "extend.none" => Some("none"),
+        "extend.right" => Some("right"),
+        "extend.left" => Some("left"),
+        "extend.both" => Some("both"),
+        // Line styles
+        "line.style_solid" => Some("solid"),
+        "line.style_dashed" => Some("dashed"),
+        "line.style_dotted" => Some("dotted"),
+        // Label styles
+        "label.style_none" => Some("none"),
+        "label.style_label_up" | "label.style_triangleup" | "label.style_arrowup" => Some("up"),
+        "label.style_label_down" | "label.style_triangledown" | "label.style_arrowdown" => {
+            Some("down")
+        }
+        "label.style_label_left" => Some("left"),
+        "label.style_label_right" => Some("right"),
+        "label.style_label_center" | "label.style_circle" | "label.style_cross" => Some("center"),
+        // Sizes
+        "size.auto" | "size.tiny" => Some("tiny"),
+        "size.small" => Some("small"),
+        "size.normal" => Some("normal"),
+        "size.large" => Some("large"),
+        "size.huge" => Some("huge"),
+        // Colors
+        "color.green" => Some("#089981"),
+        "color.red" => Some("#f23645"),
+        "color.blue" => Some("#2962ff"),
+        "color.orange" => Some("#ff9800"),
+        "color.purple" => Some("#9c27b0"),
+        "color.yellow" => Some("#ffeb3b"),
+        "color.white" => Some("#ffffff"),
+        "color.black" => Some("#131722"),
+        "color.gray" | "color.grey" => Some("#787b86"),
+        "color.aqua" => Some("#00bcd4"),
+        "color.lime" => Some("#00e676"),
+        "color.teal" => Some("#00897b"),
+        "color.silver" => Some("#b2b5be"),
+        "color.navy" => Some("#1a237e"),
+        "color.maroon" => Some("#880e4f"),
+        _ => None,
     }
 }
 
@@ -710,5 +876,38 @@ plot(count, title="Count", color="#2962ff")
     fn rejects_lookahead_in_piascript() {
         let errs = compile("x = close[-1]\nplot(x)").expect_err("must reject lookahead");
         assert!(errs.iter().any(|d| d.code == "E1001"));
+    }
+
+    #[test]
+    fn supports_native_draw_tools_arrays_and_foreach() {
+        let script = r##"
+var zones = array.new()
+if bar_index == 5:
+    z = draw.zone(pt(time[3], high), pt(time, low), fill=color.new("#3179f5", 75), extend=extend.right, text="OB")
+    zones.push(z)
+    draw.fib(pt(time[4], low[2]), pt(time, high), color=color.blue)
+    orca.draw("parallel_channel", [pt(time[5], low), pt(time[2], high), pt(time[3], high + 1.0)], color=color.green)
+    draw.hline(close, color=color.orange, style=line.style_dashed)
+    draw.vline(time, color=color.gray)
+for [idx, item] in zones:
+    if idx > 10:
+        item.delete()
+"##;
+        let bc = compile(script).expect("compile dsl draw tools");
+        let res = run_bars(
+            &bc,
+            &sample_wave_bars(),
+            &ExecutionLimits::default(),
+            &BacktestConfig::default(),
+        );
+        assert!(res.success, "exec failed: {:?}", res.diagnostics);
+        assert_eq!(res.drawings.len(), 5);
+        assert_eq!(res.drawings[0].tool, "rect");
+        assert_eq!(res.drawings[0].fill_color.as_deref(), Some("#3179f540"));
+        assert_eq!(res.drawings[0].text.as_deref(), Some("OB"));
+        assert_eq!(res.drawings[1].tool, "fibonacci_retracement");
+        assert_eq!(res.drawings[2].tool, "parallel_channel");
+        assert_eq!(res.drawings[3].tool, "horizontal_line");
+        assert_eq!(res.drawings[4].tool, "vertical_line");
     }
 }

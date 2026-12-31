@@ -2,7 +2,10 @@
 
 use std::collections::{HashMap, VecDeque};
 
-use piavm_abi::{Bar, ChartBox, ChartLabel, ChartLine, ExtendMode, LabelSize, LabelStyle, LineStyle};
+use piavm_abi::{
+    Bar, ChartBox, ChartDrawing, ChartLabel, ChartLine, ChartPoint, ExtendMode, LabelSize,
+    LabelStyle, LineStyle,
+};
 use piavm_ir::TypeSchema;
 
 use crate::value::Value;
@@ -116,6 +119,27 @@ struct LabelObj {
 }
 
 #[derive(Debug, Clone)]
+struct DrawingObj {
+    id: u32,
+    deleted: bool,
+    tool: String,
+    points: Vec<(XCoord, f64)>,
+    xloc: XLoc,
+    color: Option<String>,
+    fill_color: Option<String>,
+    line_style: LineStyle,
+    stroke_width: Option<f32>,
+    font_size: Option<f32>,
+    extend: ExtendMode,
+    closed: Option<bool>,
+    label: Option<String>,
+    text: Option<String>,
+    text_color: Option<String>,
+    background: Option<bool>,
+    border: Option<bool>,
+}
+
+#[derive(Debug, Clone)]
 struct UdtObject {
     fields: HashMap<String, Value>,
 }
@@ -129,13 +153,22 @@ pub struct VmHeap {
     live_boxes: VecDeque<u32>,
     labels: Vec<LabelObj>,
     live_labels: VecDeque<u32>,
+    drawings: Vec<DrawingObj>,
+    live_drawings: VecDeque<u32>,
+    current_bar: Option<Bar>,
     max_lines: usize,
     max_boxes: usize,
     max_labels: usize,
+    max_drawings: usize,
 }
 
 impl VmHeap {
-    pub fn new(max_lines: usize, max_boxes: usize, max_labels: usize) -> Self {
+    pub fn new(
+        max_lines: usize,
+        max_boxes: usize,
+        max_labels: usize,
+        max_drawings: usize,
+    ) -> Self {
         Self {
             arrays: Vec::new(),
             objects: Vec::new(),
@@ -145,10 +178,18 @@ impl VmHeap {
             live_boxes: VecDeque::new(),
             labels: Vec::new(),
             live_labels: VecDeque::new(),
+            drawings: Vec::new(),
+            live_drawings: VecDeque::new(),
+            current_bar: None,
             max_lines: max_lines.max(1),
             max_boxes: max_boxes.max(1),
             max_labels: max_labels.max(1),
+            max_drawings: max_drawings.max(1),
         }
+    }
+
+    pub fn set_current_bar(&mut self, bar: Bar) {
+        self.current_bar = Some(bar);
     }
 
     pub fn alloc_array(&mut self, items: Vec<Value>) -> Value {
@@ -265,6 +306,95 @@ impl VmHeap {
                     .unwrap_or(f64::NAN);
                 Value::Point { time, index, price }
             }
+            "pt" | "draw.point" | "orca.point" => {
+                let x = pos.first().or_else(|| kw.get("x")).and_then(Value::as_i64);
+                let price = pos
+                    .get(1)
+                    .or_else(|| kw.get("price").or_else(|| kw.get("y")))
+                    .and_then(Value::as_num)
+                    .unwrap_or(f64::NAN);
+                match x {
+                    Some(v) if v.abs() >= 100_000_000 => Value::Point {
+                        time: Some(v),
+                        index: None,
+                        price,
+                    },
+                    Some(v) => Value::Point {
+                        time: None,
+                        index: Some(v),
+                        price,
+                    },
+                    None => Value::Point {
+                        time: None,
+                        index: None,
+                        price,
+                    },
+                }
+            }
+            "pt_bar" | "draw.bar_point" => {
+                let index = pos
+                    .first()
+                    .or_else(|| kw.get("index").or_else(|| kw.get("x")))
+                    .and_then(Value::as_i64);
+                let price = pos
+                    .get(1)
+                    .or_else(|| kw.get("price").or_else(|| kw.get("y")))
+                    .and_then(Value::as_num)
+                    .unwrap_or(f64::NAN);
+                Value::Point {
+                    time: None,
+                    index,
+                    price,
+                }
+            }
+            "orca.draw" | "draw.tool" | "draw.new" => {
+                let Some(tool) = pos
+                    .first()
+                    .and_then(Value::as_str_opt)
+                    .map(str::to_owned)
+                else {
+                    return Value::Na;
+                };
+                self.new_drawing(&tool, &pos[1..], kw, false)
+            }
+            "orca.delete" | "draw.delete" => {
+                if let Some(target) = pos.first() {
+                    match target {
+                        Value::Drawing(id) => {
+                            if let Some(d) = self.drawings.get_mut(*id as usize) {
+                                d.deleted = true;
+                            }
+                        }
+                        Value::Line(id) => {
+                            if let Some(l) = self.lines.get_mut(*id as usize) {
+                                l.deleted = true;
+                            }
+                        }
+                        Value::Box(id) => {
+                            if let Some(b) = self.boxes.get_mut(*id as usize) {
+                                b.deleted = true;
+                            }
+                        }
+                        Value::Label(id) => {
+                            if let Some(l) = self.labels.get_mut(*id as usize) {
+                                l.deleted = true;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                Value::Na
+            }
+            other if other.starts_with("draw.") => {
+                let method = other.strip_prefix("draw.").unwrap_or(other);
+                if let Some(tool) = draw_shorthand_tool(method) {
+                    self.new_drawing(tool, pos, kw, method == "zone")
+                } else if let Some(target) = pos.first() {
+                    self.call_method(target, method, &pos[1..], kw)
+                } else {
+                    Value::Na
+                }
+            }
             "color.new" => {
                 let base = pos.first().or_else(|| kw.get("color"));
                 let Some(base_str) = base.and_then(Value::as_str_opt) else {
@@ -345,6 +475,7 @@ impl VmHeap {
             Value::Line(id) => self.call_line_method(*id as usize, method, pos, kw),
             Value::Box(id) => self.call_box_method(*id as usize, method, pos, kw),
             Value::Label(id) => self.call_label_method(*id as usize, method, pos, kw),
+            Value::Drawing(id) => self.call_drawing_method(*id as usize, method, pos, kw),
             _ => Value::Na,
         }
     }
@@ -497,7 +628,14 @@ impl VmHeap {
     }
 
     fn new_line(&mut self, pos: &[Value], kw: &HashMap<String, Value>) -> Value {
-        let xloc = parse_xloc(kw.get("xloc"));
+        let two_points = matches!(
+            (pos.first(), pos.get(1)),
+            (Some(Value::Point { .. }), Some(Value::Point { .. }))
+        );
+        let xloc = parse_xloc(
+            kw.get("xloc")
+                .or_else(|| two_points.then(|| pos.get(2)).flatten()),
+        );
         let extend = parse_extend(kw.get("extend"));
         let color = kw
             .get("color")
@@ -662,7 +800,14 @@ impl VmHeap {
     }
 
     fn new_box(&mut self, pos: &[Value], kw: &HashMap<String, Value>) -> Value {
-        let xloc = parse_xloc(kw.get("xloc"));
+        let two_points = matches!(
+            (pos.first(), pos.get(1)),
+            (Some(Value::Point { .. }), Some(Value::Point { .. }))
+        );
+        let xloc = parse_xloc(
+            kw.get("xloc")
+                .or_else(|| two_points.then(|| pos.get(2)).flatten()),
+        );
         let extend = parse_extend(kw.get("extend"));
         let border_color = kw.get("border_color").and_then(opt_color_str);
         let bg_color = kw.get("bgcolor").and_then(opt_color_str);
@@ -821,7 +966,11 @@ impl VmHeap {
     }
 
     fn new_label(&mut self, pos: &[Value], kw: &HashMap<String, Value>) -> Value {
-        let xloc = parse_xloc(kw.get("xloc"));
+        let one_point = matches!(pos.first(), Some(Value::Point { .. }));
+        let xloc = parse_xloc(
+            kw.get("xloc")
+                .or_else(|| one_point.then(|| pos.get(2)).flatten()),
+        );
         let color = kw.get("color").and_then(opt_color_str);
         let text_color = kw
             .get("textcolor")
@@ -942,11 +1091,239 @@ impl VmHeap {
         Value::Na
     }
 
+    fn new_drawing(
+        &mut self,
+        tool: &str,
+        pos: &[Value],
+        kw: &HashMap<String, Value>,
+        is_zone_shorthand: bool,
+    ) -> Value {
+        let xloc = parse_xloc(kw.get("xloc"));
+        let mut points: Vec<(XCoord, f64)> = Vec::new();
+        let mut trailing_str: Option<String> = None;
+
+        if let Some(Value::Array(arr_id)) = pos.first() {
+            if let Some(items) = self.arrays.get(*arr_id as usize) {
+                for item in items {
+                    if let Value::Point { time, index, price } = item {
+                        points.push((XCoord::from_point(*time, *index), *price));
+                    }
+                }
+            }
+            if let Some(s) = pos.get(1).and_then(Value::as_str_opt) {
+                trailing_str = Some(s.to_string());
+            }
+        } else {
+            let mut saw_point = false;
+            for v in pos {
+                match v {
+                    Value::Point { time, index, price } => {
+                        saw_point = true;
+                        points.push((XCoord::from_point(*time, *index), *price));
+                    }
+                    Value::Str(s) if saw_point && trailing_str.is_none() => {
+                        trailing_str = Some(s.clone());
+                    }
+                    _ => {}
+                }
+            }
+            if !saw_point {
+                if tool == "horizontal_line" {
+                    if let (Some(price), Some(bar)) = (
+                        pos.first().and_then(Value::as_num),
+                        self.current_bar.as_ref(),
+                    ) {
+                        points.push((XCoord::from_point(Some(bar.timestamp), None), price));
+                    }
+                } else if tool == "vertical_line" {
+                    if let (Some(x), Some(bar)) = (pos.first(), self.current_bar.as_ref()) {
+                        points.push((XCoord::from_scalar(x, xloc), bar.close));
+                    }
+                }
+            }
+        }
+
+        let extend = parse_extend(kw.get("extend"));
+        let mut color = kw.get("color").and_then(opt_color_str);
+        let mut fill_color = kw
+            .get("fill")
+            .or_else(|| kw.get("bgcolor"))
+            .or_else(|| kw.get("fill_color"))
+            .and_then(opt_color_str);
+        if is_zone_shorthand {
+            if fill_color.is_none() {
+                fill_color = Some("#3179f540".to_string());
+            }
+            if color.is_none() {
+                color = Some("#00000000".to_string());
+            }
+        }
+        let line_style = parse_line_style(kw.get("style").or_else(|| kw.get("line_style")));
+        let stroke_width = kw
+            .get("width")
+            .or_else(|| kw.get("stroke_width"))
+            .and_then(Value::as_num)
+            .map(|w| (w as f32).clamp(0.0, 100.0));
+        let font_size = kw
+            .get("font_size")
+            .or_else(|| kw.get("size"))
+            .and_then(parse_font_size_opt);
+        let closed = kw.get("closed").map(Value::as_bool);
+        let label = kw
+            .get("label")
+            .filter(|v| !v.is_na())
+            .map(|v| v.clone().into_display_string());
+        let text = kw
+            .get("text")
+            .filter(|v| !v.is_na())
+            .map(|v| v.clone().into_display_string())
+            .or(trailing_str);
+        let text_color = kw
+            .get("text_color")
+            .or_else(|| kw.get("textcolor"))
+            .and_then(opt_color_str);
+        let background = kw.get("background").map(Value::as_bool);
+        let border = kw.get("border").map(Value::as_bool);
+
+        let id = self.drawings.len() as u32;
+        self.drawings.push(DrawingObj {
+            id,
+            deleted: false,
+            tool: tool.to_string(),
+            points,
+            xloc,
+            color,
+            fill_color,
+            line_style,
+            stroke_width,
+            font_size,
+            extend,
+            closed,
+            label,
+            text,
+            text_color,
+            background,
+            border,
+        });
+        self.live_drawings.push_back(id);
+        while self.live_drawings.len() > self.max_drawings {
+            if let Some(old) = self.live_drawings.pop_front() {
+                if let Some(obj) = self.drawings.get_mut(old as usize) {
+                    obj.deleted = true;
+                }
+            }
+        }
+        Value::Drawing(id)
+    }
+
+    fn call_drawing_method(
+        &mut self,
+        id: usize,
+        method: &str,
+        pos: &[Value],
+        _kw: &HashMap<String, Value>,
+    ) -> Value {
+        let Some(dr) = self.drawings.get(id) else {
+            return Value::Na;
+        };
+        if dr.deleted {
+            return Value::Na;
+        }
+        if method == "set_points" {
+            let mut next_points = Vec::new();
+            if let Some(Value::Array(arr_id)) = pos.first() {
+                if let Some(items) = self.arrays.get(*arr_id as usize) {
+                    for item in items {
+                        if let Value::Point { time, index, price } = item {
+                            next_points.push((XCoord::from_point(*time, *index), *price));
+                        }
+                    }
+                }
+            } else {
+                for v in pos {
+                    if let Value::Point { time, index, price } = v {
+                        next_points.push((XCoord::from_point(*time, *index), *price));
+                    }
+                }
+            }
+            if let Some(target) = self.drawings.get_mut(id) {
+                target.points = next_points;
+            }
+            return Value::Na;
+        }
+
+        let Some(dr) = self.drawings.get_mut(id) else {
+            return Value::Na;
+        };
+        match method {
+            "delete" => {
+                dr.deleted = true;
+            }
+            "set_point" => {
+                if let (Some(idx), Some(Value::Point { time, index, price })) =
+                    (pos.first().and_then(Value::as_i64), pos.get(1))
+                {
+                    if idx >= 0 {
+                        if let Some(slot) = dr.points.get_mut(idx as usize) {
+                            *slot = (XCoord::from_point(*time, *index), *price);
+                        }
+                    }
+                }
+            }
+            "set_color" => {
+                dr.color = pos.first().and_then(opt_color_str);
+            }
+            "set_fill" | "set_bgcolor" => {
+                dr.fill_color = pos.first().and_then(opt_color_str);
+            }
+            "set_text" => {
+                dr.text = pos.first().cloned().map(Value::into_display_string);
+            }
+            "set_text_color" | "set_textcolor" => {
+                dr.text_color = pos.first().and_then(opt_color_str);
+            }
+            "set_label" => {
+                dr.label = pos.first().cloned().map(Value::into_display_string);
+            }
+            "set_style" => {
+                dr.line_style = parse_line_style(pos.first());
+            }
+            "set_width" => {
+                dr.stroke_width = pos
+                    .first()
+                    .and_then(Value::as_num)
+                    .map(|w| (w as f32).clamp(0.0, 100.0));
+            }
+            "set_extend" => {
+                dr.extend = parse_extend(pos.first());
+            }
+            "set_font_size" => {
+                dr.font_size = pos.first().and_then(parse_font_size_opt);
+            }
+            "set_closed" => {
+                dr.closed = pos.first().map(Value::as_bool);
+            }
+            "set_background" => {
+                dr.background = pos.first().map(Value::as_bool);
+            }
+            "set_border" => {
+                dr.border = pos.first().map(Value::as_bool);
+            }
+            _ => {}
+        }
+        Value::Na
+    }
+
     pub fn export_drawings(
         &self,
         bars: &[Bar],
         bar_interval_secs: i64,
-    ) -> (Vec<ChartLine>, Vec<ChartBox>, Vec<ChartLabel>) {
+    ) -> (
+        Vec<ChartLine>,
+        Vec<ChartBox>,
+        Vec<ChartLabel>,
+        Vec<ChartDrawing>,
+    ) {
         let is_ms = bars.first().is_some_and(|b| b.timestamp.abs() >= MS_THRESHOLD);
         let step = if is_ms {
             bar_interval_secs.saturating_mul(1000)
@@ -1025,7 +1402,164 @@ impl VmHeap {
             });
         }
 
-        (lines, boxes, labels)
+        let mut drawings = Vec::new();
+        for obj in &self.drawings {
+            if obj.deleted || obj.points.is_empty() {
+                continue;
+            }
+            let mut resolved_points = Vec::with_capacity(obj.points.len());
+            let mut valid = true;
+            for (xc, price) in &obj.points {
+                if !price.is_finite() {
+                    valid = false;
+                    break;
+                }
+                let Some(time) = xc.resolve(obj.xloc, bars, step) else {
+                    valid = false;
+                    break;
+                };
+                resolved_points.push(ChartPoint { time, price: *price });
+            }
+            if !valid {
+                continue;
+            }
+            drawings.push(ChartDrawing {
+                id: obj.id,
+                tool: obj.tool.clone(),
+                points: resolved_points,
+                color: obj.color.clone(),
+                fill_color: obj.fill_color.clone(),
+                line_style: obj.line_style,
+                stroke_width: obj.stroke_width,
+                font_size: obj.font_size,
+                extend: obj.extend,
+                closed: obj.closed,
+                label: obj.label.clone(),
+                text: obj.text.clone(),
+                text_color: obj.text_color.clone(),
+                background: obj.background,
+                border: obj.border,
+            });
+        }
+
+        (lines, boxes, labels, drawings)
+    }
+}
+
+fn draw_shorthand_tool(method: &str) -> Option<&'static str> {
+    Some(match method {
+        // Shapes / zones
+        "zone" | "rect" => "rect",
+        "rotated_rect" => "rotated_rect",
+        "circle" => "circle",
+        "ellipse" => "ellipse",
+        "triangle" => "triangle",
+        "arc" => "arc",
+        "sector" => "sector",
+        "polyline" => "polyline",
+        "path" => "path",
+        "curve" => "curve",
+        "double_curve" => "double_curve",
+        "brush" => "brush",
+        "highlighter" => "highlighter",
+        // Lines / rays
+        "line" => "trend_line",
+        "ray" => "ray",
+        "extended_line" => "extended_line",
+        "hline" => "horizontal_line",
+        "hray" => "horizontal_ray",
+        "vline" => "vertical_line",
+        "cross_line" => "cross_line",
+        "info_line" => "info_line",
+        "trend_angle" => "trend_angle",
+        // Fib & Gann
+        "fib" => "fibonacci_retracement",
+        "fib_ext" => "fibonacci_extension",
+        "fib_channel" => "fibonacci_channel",
+        "fib_time_zones" => "fibonacci_time_zones",
+        "fib_speed_fan" => "fibonacci_speed_fan",
+        "fib_circles" => "fibonacci_circles",
+        "fib_spiral" => "fibonacci_spiral",
+        "fib_arcs" => "fibonacci_speed_resistance_arcs",
+        "fib_wedge" => "fibonacci_wedge",
+        "pitchfan" => "pitchfan",
+        "gann_box" => "gann_box",
+        "gann_square" => "gann_square",
+        "gann_fixed" => "gann_fixed",
+        "gann_fan" => "gann_fan",
+        // Channels & Pitchforks
+        "channel" => "parallel_channel",
+        "regression" => "regression_trend",
+        "flat_channel" => "flat_top_bottom",
+        "disjoint_channel" => "disjoint_channel",
+        "pitchfork" => "pitchfork",
+        "schiff_pitchfork" => "schiff_pitchfork",
+        "modified_schiff_pitchfork" => "modified_schiff_pitchfork",
+        "inside_pitchfork" => "inside_pitchfork",
+        // Trading / Volume / Measure
+        "long_pos" => "long_pos",
+        "short_pos" => "short_pos",
+        "forecast" => "forecast",
+        "bars_pattern" => "bars_pattern",
+        "ghost_feed" => "ghost_feed",
+        "projection" => "projection_tool",
+        "avwap" => "anchored_vwap",
+        "volume_profile" => "fixed_range_volume_profile",
+        "anchored_vp" => "anchored_volume_profile",
+        "measure" => "measure",
+        "price_range" => "price_range",
+        "date_range" => "date_range",
+        "date_price_range" => "date_and_price_range",
+        // Annotations & Arrows
+        "callout" => "callout",
+        "note" => "note",
+        "price_note" => "price_note",
+        "pin" => "anchored_note",
+        "price_label" => "price_label",
+        "label" => "text_label",
+        "anchored_text" => "anchored_text",
+        "comment" => "comment",
+        "signpost" => "signpost",
+        "flag" => "flag_note",
+        "table" => "table",
+        "icon" => "font_icon",
+        "sticker" => "sticker",
+        "arrow" => "arrow",
+        "arrow_marker" => "arrow_marker",
+        "arrow_up" => "arrow_mark_up",
+        "arrow_down" => "arrow_mark_down",
+        "arrow_left" => "arrow_mark_left",
+        "arrow_right" => "arrow_mark_right",
+        // Patterns & Elliott & Cycles
+        "xabcd" => "xabcd_pattern",
+        "cypher" => "cypher_pattern",
+        "head_and_shoulders" => "head_and_shoulders",
+        "abcd" => "abcd_pattern",
+        "triangle_pattern" => "triangle_pattern",
+        "three_drives" => "three_drives_pattern",
+        "elliott_impulse" => "elliott_impulse",
+        "elliott_correction" => "elliott_correction",
+        "elliott_triangle" => "elliott_triangle",
+        "elliott_double_combo" => "elliott_double_combo",
+        "elliott_triple_combo" => "elliott_triple_combo",
+        "cyclic_lines" => "cyclic_lines",
+        "time_cycles" => "time_cycles",
+        "sine_line" => "sine_line",
+        _ => return None,
+    })
+}
+
+fn parse_font_size_opt(val: &Value) -> Option<f32> {
+    if let Some(n) = val.as_num() {
+        return Some((n as f32).clamp(8.0, 128.0));
+    }
+    match val.as_str_opt() {
+        Some("tiny") => Some(9.5),
+        Some("small") => Some(11.0),
+        Some("normal") => Some(12.5),
+        Some("large") => Some(14.0),
+        Some("huge") => Some(16.0),
+        _ => None,
     }
 }
 

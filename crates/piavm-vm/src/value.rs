@@ -19,6 +19,7 @@ pub enum Value {
     Line(u32),
     Box(u32),
     Label(u32),
+    Drawing(u32),
 }
 
 impl Value {
@@ -114,6 +115,7 @@ impl Value {
             Self::Line(id) => format!("line#{id}"),
             Self::Box(id) => format!("box#{id}"),
             Self::Label(id) => format!("label#{id}"),
+            Self::Drawing(id) => format!("drawing#{id}"),
         }
     }
 
@@ -128,6 +130,7 @@ impl Value {
             (Self::Line(a), Self::Line(b)) => a == b,
             (Self::Box(a), Self::Box(b)) => a == b,
             (Self::Label(a), Self::Label(b)) => a == b,
+            (Self::Drawing(a), Self::Drawing(b)) => a == b,
             _ => false,
         }
     }

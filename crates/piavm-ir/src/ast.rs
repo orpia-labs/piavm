@@ -27,6 +27,8 @@ pub struct ScriptMeta {
     pub max_boxes_count: usize,
     #[serde(default = "default_drawing_cap")]
     pub max_labels_count: usize,
+    #[serde(default = "default_drawing_cap")]
+    pub max_drawings_count: usize,
 }
 
 impl Default for ScriptMeta {
@@ -39,6 +41,7 @@ impl Default for ScriptMeta {
             max_lines_count: default_drawing_cap(),
             max_boxes_count: default_drawing_cap(),
             max_labels_count: default_drawing_cap(),
+            max_drawings_count: default_drawing_cap(),
         }
     }
 }

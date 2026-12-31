@@ -923,14 +923,14 @@ dependencies = [
 
 [[package]]
 name = "piavm-abi"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "piavm-cli"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "piavm-abi",
  "piavm-dsl",
@@ -943,7 +943,7 @@ dependencies = [
 
 [[package]]
 name = "piavm-dsl"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "piavm-abi",
  "piavm-ir",
@@ -952,7 +952,7 @@ dependencies = [
 
 [[package]]
 name = "piavm-egui-charts"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "chrono",
  "ecolor",
@@ -967,11 +967,11 @@ dependencies = [
 
 [[package]]
 name = "piavm-guest-sdk"
-version = "0.4.0"
+version = "0.5.0"
 
 [[package]]
 name = "piavm-ir"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "piavm-abi",
  "serde",
@@ -979,7 +979,7 @@ dependencies = [
 
 [[package]]
 name = "piavm-pine"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "piavm-abi",
  "piavm-ir",
@@ -988,7 +988,7 @@ dependencies = [
 
 [[package]]
 name = "piavm-plugin"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "piavm-abi",
  "piavm-vm",
@@ -1000,7 +1000,7 @@ dependencies = [
 
 [[package]]
 name = "piavm-vm"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "piavm-abi",
  "piavm-ir",
@@ -1008,7 +1008,7 @@ dependencies = [
 
 [[package]]
 name = "piavm-wasm"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "piavm-abi",
  "piavm-dsl",
