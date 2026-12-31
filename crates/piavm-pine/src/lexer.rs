@@ -1,4 +1,4 @@
-//! Clean-room indentation-aware tokenizer for Pine Script v5/v6 subset.
+//! Clean-room indentation-aware tokenizer for Pine Script v5/v6.
 
 use piavm_abi::{Diagnostic, Span};
 
@@ -8,13 +8,17 @@ pub enum TokenKind {
     Number(f64),
     Str(String),
     // Keywords
+    Type,
     Var,
+    VarIp,
     If,
     Else,
     For,
+    In,
     To,
     By,
     While,
+    Switch,
     And,
     Or,
     Not,
@@ -41,6 +45,7 @@ pub enum TokenKind {
     LBracket,
     RBracket,
     Comma,
+    Dot,
     Question,
     Colon,
     // Layout
@@ -129,7 +134,6 @@ pub fn tokenize(source: &str) -> Result<Vec<Token>, Vec<Diagnostic>> {
                 }
                 b'/' if bytes.get(i + 1) == Some(&b'/') => break,
                 b'#' => {
-                    // Hex color literal (e.g. #2962ff or #2962ffaa)
                     let start = i;
                     i += 1;
                     while i < bytes.len() && bytes[i].is_ascii_hexdigit() {
@@ -210,25 +214,22 @@ pub fn tokenize(source: &str) -> Result<Vec<Token>, Vec<Diagnostic>> {
                 }
                 b'a'..=b'z' | b'A'..=b'Z' | b'_' => {
                     let start = i;
-                    while i < bytes.len()
-                        && (bytes[i].is_ascii_alphanumeric()
-                            || bytes[i] == b'_'
-                            || (bytes[i] == b'.'
-                                && bytes
-                                    .get(i + 1)
-                                    .is_some_and(|n| n.is_ascii_alphabetic() || *n == b'_')))
-                    {
+                    while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
                         i += 1;
                     }
                     let ident = &line[start..i];
                     let kind = match ident {
+                        "type" => TokenKind::Type,
                         "var" => TokenKind::Var,
+                        "varip" => TokenKind::VarIp,
                         "if" => TokenKind::If,
                         "else" => TokenKind::Else,
                         "for" => TokenKind::For,
+                        "in" => TokenKind::In,
                         "to" => TokenKind::To,
                         "by" => TokenKind::By,
                         "while" => TokenKind::While,
+                        "switch" => TokenKind::Switch,
                         "and" => TokenKind::And,
                         "or" => TokenKind::Or,
                         "not" => TokenKind::Not,
@@ -242,95 +243,165 @@ pub fn tokenize(source: &str) -> Result<Vec<Token>, Vec<Diagnostic>> {
                         span: Span::new(line_no, col, i - start),
                     });
                 }
+                b'.' => {
+                    tokens.push(Token {
+                        kind: TokenKind::Dot,
+                        span: Span::new(line_no, col, 1),
+                    });
+                    i += 1;
+                }
                 b'+' => {
-                    tokens.push(Token { kind: TokenKind::Plus, span: Span::new(line_no, col, 1) });
+                    tokens.push(Token {
+                        kind: TokenKind::Plus,
+                        span: Span::new(line_no, col, 1),
+                    });
                     i += 1;
                 }
                 b'-' => {
-                    tokens.push(Token { kind: TokenKind::Minus, span: Span::new(line_no, col, 1) });
+                    tokens.push(Token {
+                        kind: TokenKind::Minus,
+                        span: Span::new(line_no, col, 1),
+                    });
                     i += 1;
                 }
                 b'*' => {
-                    tokens.push(Token { kind: TokenKind::Star, span: Span::new(line_no, col, 1) });
+                    tokens.push(Token {
+                        kind: TokenKind::Star,
+                        span: Span::new(line_no, col, 1),
+                    });
                     i += 1;
                 }
                 b'/' => {
-                    tokens.push(Token { kind: TokenKind::Slash, span: Span::new(line_no, col, 1) });
+                    tokens.push(Token {
+                        kind: TokenKind::Slash,
+                        span: Span::new(line_no, col, 1),
+                    });
                     i += 1;
                 }
                 b'%' => {
-                    tokens.push(Token { kind: TokenKind::Percent, span: Span::new(line_no, col, 1) });
+                    tokens.push(Token {
+                        kind: TokenKind::Percent,
+                        span: Span::new(line_no, col, 1),
+                    });
                     i += 1;
                 }
                 b'=' => {
                     if bytes.get(i + 1) == Some(&b'=') {
-                        tokens.push(Token { kind: TokenKind::EqEq, span: Span::new(line_no, col, 2) });
+                        tokens.push(Token {
+                            kind: TokenKind::EqEq,
+                            span: Span::new(line_no, col, 2),
+                        });
                         i += 2;
                     } else if bytes.get(i + 1) == Some(&b'>') {
-                        tokens.push(Token { kind: TokenKind::FatArrow, span: Span::new(line_no, col, 2) });
+                        tokens.push(Token {
+                            kind: TokenKind::FatArrow,
+                            span: Span::new(line_no, col, 2),
+                        });
                         i += 2;
                     } else {
-                        tokens.push(Token { kind: TokenKind::Eq, span: Span::new(line_no, col, 1) });
+                        tokens.push(Token {
+                            kind: TokenKind::Eq,
+                            span: Span::new(line_no, col, 1),
+                        });
                         i += 1;
                     }
                 }
                 b'!' if bytes.get(i + 1) == Some(&b'=') => {
-                    tokens.push(Token { kind: TokenKind::BangEq, span: Span::new(line_no, col, 2) });
+                    tokens.push(Token {
+                        kind: TokenKind::BangEq,
+                        span: Span::new(line_no, col, 2),
+                    });
                     i += 2;
                 }
                 b'<' => {
                     if bytes.get(i + 1) == Some(&b'=') {
-                        tokens.push(Token { kind: TokenKind::Le, span: Span::new(line_no, col, 2) });
+                        tokens.push(Token {
+                            kind: TokenKind::Le,
+                            span: Span::new(line_no, col, 2),
+                        });
                         i += 2;
                     } else {
-                        tokens.push(Token { kind: TokenKind::Lt, span: Span::new(line_no, col, 1) });
+                        tokens.push(Token {
+                            kind: TokenKind::Lt,
+                            span: Span::new(line_no, col, 1),
+                        });
                         i += 1;
                     }
                 }
                 b'>' => {
                     if bytes.get(i + 1) == Some(&b'=') {
-                        tokens.push(Token { kind: TokenKind::Ge, span: Span::new(line_no, col, 2) });
+                        tokens.push(Token {
+                            kind: TokenKind::Ge,
+                            span: Span::new(line_no, col, 2),
+                        });
                         i += 2;
                     } else {
-                        tokens.push(Token { kind: TokenKind::Gt, span: Span::new(line_no, col, 1) });
+                        tokens.push(Token {
+                            kind: TokenKind::Gt,
+                            span: Span::new(line_no, col, 1),
+                        });
                         i += 1;
                     }
                 }
                 b':' => {
                     if bytes.get(i + 1) == Some(&b'=') {
-                        tokens.push(Token { kind: TokenKind::ColonEq, span: Span::new(line_no, col, 2) });
+                        tokens.push(Token {
+                            kind: TokenKind::ColonEq,
+                            span: Span::new(line_no, col, 2),
+                        });
                         i += 2;
                     } else {
-                        tokens.push(Token { kind: TokenKind::Colon, span: Span::new(line_no, col, 1) });
+                        tokens.push(Token {
+                            kind: TokenKind::Colon,
+                            span: Span::new(line_no, col, 1),
+                        });
                         i += 1;
                     }
                 }
                 b'(' => {
                     paren_depth += 1;
-                    tokens.push(Token { kind: TokenKind::LParen, span: Span::new(line_no, col, 1) });
+                    tokens.push(Token {
+                        kind: TokenKind::LParen,
+                        span: Span::new(line_no, col, 1),
+                    });
                     i += 1;
                 }
                 b')' => {
                     paren_depth = paren_depth.saturating_sub(1);
-                    tokens.push(Token { kind: TokenKind::RParen, span: Span::new(line_no, col, 1) });
+                    tokens.push(Token {
+                        kind: TokenKind::RParen,
+                        span: Span::new(line_no, col, 1),
+                    });
                     i += 1;
                 }
                 b'[' => {
                     paren_depth += 1;
-                    tokens.push(Token { kind: TokenKind::LBracket, span: Span::new(line_no, col, 1) });
+                    tokens.push(Token {
+                        kind: TokenKind::LBracket,
+                        span: Span::new(line_no, col, 1),
+                    });
                     i += 1;
                 }
                 b']' => {
                     paren_depth = paren_depth.saturating_sub(1);
-                    tokens.push(Token { kind: TokenKind::RBracket, span: Span::new(line_no, col, 1) });
+                    tokens.push(Token {
+                        kind: TokenKind::RBracket,
+                        span: Span::new(line_no, col, 1),
+                    });
                     i += 1;
                 }
                 b',' => {
-                    tokens.push(Token { kind: TokenKind::Comma, span: Span::new(line_no, col, 1) });
+                    tokens.push(Token {
+                        kind: TokenKind::Comma,
+                        span: Span::new(line_no, col, 1),
+                    });
                     i += 1;
                 }
                 b'?' => {
-                    tokens.push(Token { kind: TokenKind::Question, span: Span::new(line_no, col, 1) });
+                    tokens.push(Token {
+                        kind: TokenKind::Question,
+                        span: Span::new(line_no, col, 1),
+                    });
                     i += 1;
                 }
                 other => {

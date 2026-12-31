@@ -1,6 +1,8 @@
-//! Metered sandboxed bytecode VM, streaming technical analysis library, and deterministic backtester.
+//! Metered sandboxed bytecode VM, streaming TA bank, heap objects, HTF aggregator, and backtester.
 
 pub mod backtest;
+pub mod heap;
+pub mod htf;
 pub mod ta;
 pub mod value;
 pub mod vm;

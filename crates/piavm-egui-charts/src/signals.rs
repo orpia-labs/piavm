@@ -12,6 +12,9 @@ use crate::convert::{parse_color, timestamp_to_utc};
 /// Reserve one slot for `SignalEvent::Clear` so a replacement burst never overflows.
 const MAX_EVENTS_PER_BURST: usize = 9_999;
 
+/// Drawing group assigned to Pine/PiaScript drawing objects managed by PiaVM.
+pub const PIAVM_DRAWING_GROUP: &str = "piavm";
+
 fn format_signal_tooltip(sig: &piavm_abi::Signal) -> String {
     let mut text = format!("{} {} @ {:.4}", sig.action, sig.qty, sig.price);
     if let Some(sl) = sig.stop_loss {

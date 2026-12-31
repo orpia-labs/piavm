@@ -9,7 +9,7 @@ description = "egui-charts integration adapter for PiaVM indicators, signals, an
 
 [features]
 default = []
-widget = ["egui-charts/widget"]
+widget = ["egui-charts/widget", "egui-charts/drawings"]
 
 [dependencies]
 piavm-abi = { workspace = true }

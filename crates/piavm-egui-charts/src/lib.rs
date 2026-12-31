@@ -17,9 +17,13 @@ pub use convert::{
 };
 pub use indicator::PiaScriptIndicator;
 pub use report::to_egui_strategy_report;
-pub use signals::{to_egui_markers, to_egui_price_lines, to_egui_signals, PiaSignalSource};
+pub use signals::{
+    to_egui_markers, to_egui_price_lines, to_egui_signals, PiaSignalSource, PIAVM_DRAWING_GROUP,
+};
 #[cfg(feature = "widget")]
-pub use widget::{apply_execution_to_chart, attach_script_to_chart, PiaChartAttachment};
+pub use widget::{
+    apply_drawings_to_chart, apply_execution_to_chart, attach_script_to_chart, PiaChartAttachment,
+};
 
 #[cfg(test)]
 mod tests {

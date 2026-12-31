@@ -11,12 +11,22 @@ pub enum ScriptKind {
     Indicator,
 }
 
+fn default_drawing_cap() -> usize {
+    500
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ScriptMeta {
     pub title: String,
     pub kind: ScriptKind,
     pub overlay: bool,
     pub language: SourceLanguage,
+    #[serde(default = "default_drawing_cap")]
+    pub max_lines_count: usize,
+    #[serde(default = "default_drawing_cap")]
+    pub max_boxes_count: usize,
+    #[serde(default = "default_drawing_cap")]
+    pub max_labels_count: usize,
 }
 
 impl Default for ScriptMeta {
@@ -26,6 +36,32 @@ impl Default for ScriptMeta {
             kind: ScriptKind::Strategy,
             overlay: true,
             language: SourceLanguage::Pia,
+            max_lines_count: default_drawing_cap(),
+            max_boxes_count: default_drawing_cap(),
+            max_labels_count: default_drawing_cap(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TypeDef {
+    pub name: String,
+    pub fields: Vec<(String, Option<Expr>)>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FnParam {
+    pub name: String,
+    #[serde(default)]
+    pub default: Option<Expr>,
+}
+
+impl FnParam {
+    pub fn required(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            default: None,
         }
     }
 }
@@ -33,6 +69,8 @@ impl Default for ScriptMeta {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Program {
     pub meta: ScriptMeta,
+    #[serde(default)]
+    pub types: Vec<TypeDef>,
     pub functions: Vec<FnDef>,
     pub body: Vec<Stmt>,
 }
@@ -40,7 +78,7 @@ pub struct Program {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FnDef {
     pub name: String,
-    pub params: Vec<String>,
+    pub params: Vec<FnParam>,
     pub body: Vec<Stmt>,
     pub span: Span,
 }
@@ -55,6 +93,17 @@ pub enum Stmt {
     },
     Assign {
         name: String,
+        expr: Expr,
+        span: Span,
+    },
+    FieldAssign {
+        object: Expr,
+        field: String,
+        expr: Expr,
+        span: Span,
+    },
+    TupleLet {
+        names: Vec<String>,
         expr: Expr,
         span: Span,
     },
@@ -75,6 +124,13 @@ pub enum Stmt {
         end: Expr,
         step: Option<Expr>,
         inclusive: bool,
+        body: Vec<Stmt>,
+        span: Span,
+    },
+    ForEach {
+        index_var: Option<String>,
+        elem_var: String,
+        iterable: Expr,
         body: Vec<Stmt>,
         span: Span,
     },
@@ -108,6 +164,11 @@ pub enum Stmt {
     },
     EmitAlert {
         message: Expr,
+        span: Span,
+    },
+    EmitBarColor {
+        color: Expr,
+        cond: Option<Expr>,
         span: Span,
     },
 }
@@ -153,6 +214,40 @@ pub enum Expr {
         offset: Box<Expr>,
         span: Span,
     },
+    ArrayLit(Vec<Expr>, Span),
+    TupleLit(Vec<Expr>, Span),
+    Field {
+        object: Box<Expr>,
+        field: String,
+        span: Span,
+    },
+    MethodCall {
+        object: Box<Expr>,
+        method: String,
+        args: Vec<CallArg>,
+        span: Span,
+    },
+    NewObject {
+        type_name: String,
+        args: Vec<CallArg>,
+        span: Span,
+    },
+    HostCall {
+        callee: String,
+        args: Vec<CallArg>,
+        span: Span,
+    },
+    Switch {
+        subject: Option<Box<Expr>>,
+        arms: Vec<(Option<Expr>, Expr)>,
+        span: Span,
+    },
+    RequestSecurity {
+        symbol: Box<Expr>,
+        timeframe: Box<Expr>,
+        expr: Box<Expr>,
+        span: Span,
+    },
     Unary {
         op: UnaryOp,
         expr: Box<Expr>,
@@ -175,6 +270,11 @@ pub enum Expr {
         args: Vec<Expr>,
         span: Span,
     },
+    CallKw {
+        callee: String,
+        args: Vec<CallArg>,
+        span: Span,
+    },
 }
 
 impl Expr {
@@ -186,10 +286,19 @@ impl Expr {
             | Self::Na(s)
             | Self::Var(_, s)
             | Self::SeriesIndex { span: s, .. }
+            | Self::ArrayLit(_, s)
+            | Self::TupleLit(_, s)
+            | Self::Field { span: s, .. }
+            | Self::MethodCall { span: s, .. }
+            | Self::NewObject { span: s, .. }
+            | Self::HostCall { span: s, .. }
+            | Self::Switch { span: s, .. }
+            | Self::RequestSecurity { span: s, .. }
             | Self::Unary { span: s, .. }
             | Self::Binary { span: s, .. }
             | Self::Ternary { span: s, .. }
-            | Self::Call { span: s, .. } => *s,
+            | Self::Call { span: s, .. }
+            | Self::CallKw { span: s, .. } => *s,
         }
     }
 }

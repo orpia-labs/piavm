@@ -148,9 +148,12 @@ fn emit_run_result(label: &str, result: &ExecutionResult, as_json: bool) -> Exit
         result.metrics.exec_time_us
     );
     println!(
-        "Plots: {} | HLines: {} | Signals: {} | Alerts: {}",
+        "Plots: {} | HLines: {} | Lines: {} | Boxes: {} | Labels: {} | Signals: {} | Alerts: {}",
         result.plots.len(),
         result.hlines.len(),
+        result.lines.len(),
+        result.boxes.len(),
+        result.labels.len(),
         result.signals.len(),
         result.alerts.len()
     );

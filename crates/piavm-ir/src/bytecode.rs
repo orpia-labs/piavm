@@ -36,6 +36,35 @@ pub enum OpCode {
     },
     LoadLocal(u16),
     StoreLocal(u16),
+    InitPersistentLocal {
+        slot: u16,
+        skip_to: u32,
+    },
+    StorePersistentLocal(u16),
+    MakeArray(u16),
+    MakeTuple(u16),
+    UnpackTuple(u16),
+    ArrayLen,
+    ArrayGet,
+    NewObject {
+        type_idx: u16,
+        field_count: u16,
+    },
+    GetField(u16),
+    SetField(u16),
+    CallMethodKw {
+        name_const: u16,
+        pos_argc: u8,
+        kw_argc: u8,
+    },
+    CallHostKw {
+        name_const: u16,
+        pos_argc: u8,
+        kw_argc: u8,
+    },
+    RequestSecurity {
+        fn_idx: u16,
+    },
     Unary(UnaryOp),
     Binary(BinaryOp),
     Jump(u32),
@@ -69,6 +98,13 @@ pub enum OpCode {
         comment_const: Option<u16>,
     },
     EmitAlert,
+    EmitBarColor,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TypeSchema {
+    pub name: String,
+    pub fields: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -89,6 +125,8 @@ pub struct PlotSpec {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BytecodeProgram {
     pub meta: ScriptMeta,
+    #[serde(default)]
+    pub type_schemas: Vec<TypeSchema>,
     pub constants: Vec<Constant>,
     pub var_names: Vec<String>,
     pub plot_specs: Vec<PlotSpec>,
@@ -103,11 +141,12 @@ impl BytecodeProgram {
         let mut out = String::new();
         let _ = writeln!(
             out,
-            "; PiaVM bytecode: \"{}\" ({:?}, lang={:?}, overlay={}, vars={}, ta_slots={}, plots={})",
+            "; PiaVM bytecode: \"{}\" ({:?}, lang={:?}, overlay={}, types={}, vars={}, ta_slots={}, plots={})",
             self.meta.title,
             self.meta.kind,
             self.meta.language,
             self.meta.overlay,
+            self.type_schemas.len(),
             self.var_names.len(),
             self.ta_slot_count,
             self.plot_specs.len()
@@ -169,6 +208,39 @@ impl BytecodeProgram {
                 }
                 OpCode::LoadLocal(slot) => format!("LOAD_LOCAL #{slot}"),
                 OpCode::StoreLocal(slot) => format!("STORE_LOCAL #{slot}"),
+                OpCode::InitPersistentLocal { slot, skip_to } => {
+                    format!("INIT_PERSISTENT_LOCAL #{slot} -> @{skip_to}")
+                }
+                OpCode::StorePersistentLocal(slot) => format!("STORE_PERSISTENT_LOCAL #{slot}"),
+                OpCode::MakeArray(n) => format!("MAKE_ARRAY {n}"),
+                OpCode::MakeTuple(n) => format!("MAKE_TUPLE {n}"),
+                OpCode::UnpackTuple(n) => format!("UNPACK_TUPLE {n}"),
+                OpCode::ArrayLen => "ARRAY_LEN".to_string(),
+                OpCode::ArrayGet => "ARRAY_GET".to_string(),
+                OpCode::NewObject {
+                    type_idx,
+                    field_count,
+                } => {
+                    let name = self
+                        .type_schemas
+                        .get(*type_idx as usize)
+                        .map(|t| t.name.as_str())
+                        .unwrap_or("?");
+                    format!("NEW_OBJECT #{type_idx} {name} (fields={field_count})")
+                }
+                OpCode::GetField(name_const) => format!("GET_FIELD #{name_const}"),
+                OpCode::SetField(name_const) => format!("SET_FIELD #{name_const}"),
+                OpCode::CallMethodKw {
+                    name_const,
+                    pos_argc,
+                    kw_argc,
+                } => format!("CALL_METHOD #{name_const} (pos={pos_argc}, kw={kw_argc})"),
+                OpCode::CallHostKw {
+                    name_const,
+                    pos_argc,
+                    kw_argc,
+                } => format!("CALL_HOST #{name_const} (pos={pos_argc}, kw={kw_argc})"),
+                OpCode::RequestSecurity { fn_idx } => format!("REQUEST_SECURITY fn #{fn_idx}"),
                 OpCode::Unary(u) => format!("UNARY {u:?}"),
                 OpCode::Binary(b) => format!("BINARY {b:?}"),
                 OpCode::Jump(target) => format!("JUMP @{target}"),
@@ -208,6 +280,7 @@ impl BytecodeProgram {
                     "EMIT_SIGNAL {action} qty={has_qty} sl={has_sl} tp={has_tp} comment={comment_const:?}"
                 ),
                 OpCode::EmitAlert => "EMIT_ALERT".to_string(),
+                OpCode::EmitBarColor => "EMIT_BAR_COLOR".to_string(),
             };
             let _ = writeln!(out, "  {pc:04}: {detail}");
         }

@@ -1,12 +1,16 @@
-//! Metered sandboxed bytecode VM supporting batch backtesting and bar-by-bar streaming execution.
+//! Metered sandboxed bytecode VM supporting batch backtesting, drawings, UDTs, HTF, and streaming.
+
+use std::collections::HashMap;
 
 use piavm_abi::{
-    Alert, BacktestConfig, Bar, Diagnostic, ExecutionLimits, ExecutionResult, HLine, Plot, Signal,
-    Span, VmMetrics,
+    Alert, BacktestConfig, Bar, BarColor, ChartBox, ChartLabel, ChartLine, Diagnostic,
+    ExecutionLimits, ExecutionResult, HLine, Plot, Signal, Span, VmMetrics,
 };
 use piavm_ir::{BinaryOp, BuiltinSeries, BytecodeProgram, MathOp, OpCode, UnaryOp};
 
 use crate::backtest::simulate_backtest;
+use crate::heap::VmHeap;
+use crate::htf::{infer_bar_interval_secs, parse_timeframe_secs, timeframe_changed, HtfStore};
 use crate::ta::TaBank;
 use crate::value::Value;
 
@@ -49,6 +53,7 @@ struct CallFrame {
     pc: usize,
     locals: Vec<Value>,
     ctx_key: u64,
+    htf_bars_tf: Option<i64>,
 }
 
 /// Stateful sandboxed VM session that processes one completed bar at a time.
@@ -57,8 +62,16 @@ pub struct VmSession {
     limits: ExecutionLimits,
     bars: Vec<Bar>,
     var_history: Vec<Vec<Value>>,
+    persistent_initialized: Vec<bool>,
+    fn_persistent_vars: HashMap<(u64, u16), Value>,
+    heap: VmHeap,
+    htf_store: HtfStore,
     ta_bank: TaBank,
     hlines: Vec<HLine>,
+    bar_colors: Vec<BarColor>,
+    total_bars: Option<usize>,
+    last_bar_time: Option<i64>,
+    bar_interval_secs: i64,
     total_instructions: u64,
 }
 
@@ -86,20 +99,47 @@ impl VmSession {
                 None,
             ));
         }
-        let var_history = vec![Vec::new(); program.var_names.len()];
+        let var_count = program.var_names.len();
+        let heap = VmHeap::new(
+            program.meta.max_lines_count,
+            program.meta.max_boxes_count,
+            program.meta.max_labels_count,
+        );
         Ok(Self {
             program,
             limits,
             bars: Vec::new(),
-            var_history,
+            var_history: vec![Vec::new(); var_count],
+            persistent_initialized: vec![false; var_count],
+            fn_persistent_vars: HashMap::new(),
+            heap,
+            htf_store: HtfStore::default(),
             ta_bank: TaBank::default(),
             hlines: Vec::new(),
+            bar_colors: Vec::new(),
+            total_bars: None,
+            last_bar_time: None,
+            bar_interval_secs: 3_600,
             total_instructions: 0,
         })
     }
 
+    pub fn set_batch_context(&mut self, total_bars: usize, last_bar_time: i64, bar_interval_secs: i64) {
+        self.total_bars = Some(total_bars);
+        self.last_bar_time = Some(last_bar_time);
+        self.bar_interval_secs = bar_interval_secs.max(1);
+    }
+
     pub fn hlines(&self) -> &[HLine] {
         &self.hlines
+    }
+
+    pub fn bar_colors(&self) -> &[BarColor] {
+        &self.bar_colors
+    }
+
+    pub fn export_drawings(&self) -> (Vec<ChartLine>, Vec<ChartBox>, Vec<ChartLabel>) {
+        self.heap.export_drawings(&self.bars, self.bar_interval_secs)
     }
 
     pub fn plot_specs(&self) -> &[piavm_ir::PlotSpec] {
@@ -121,7 +161,9 @@ impl VmSession {
 
         let bar_idx = self.bars.len();
         let prev_close = self.bars.last().map(|b| b.close);
+        let prev_ts = self.bars.last().map(|b| b.timestamp);
         self.bars.push(*bar);
+        self.htf_store.push_base_bar(bar);
 
         let mut current_vars = vec![Value::Na; self.program.var_names.len()];
         let mut bar_plots = vec![None; self.program.plot_specs.len()];
@@ -204,12 +246,20 @@ impl VmSession {
                     } else {
                         0
                     };
-                    let val = if offset > bar_idx {
+                    let active_bars = frames
+                        .last()
+                        .and_then(|f| f.htf_bars_tf)
+                        .and_then(|tf| self.htf_store.get(tf))
+                        .unwrap_or(&self.bars);
+                    let active_idx = active_bars.len().saturating_sub(1);
+                    let val = if offset > active_idx || active_bars.is_empty() {
                         Value::Na
                     } else {
-                        let target_idx = bar_idx - offset;
-                        let target_bar = &self.bars[target_idx];
-                        read_builtin(series, target_bar, target_idx)
+                        let target_idx = active_idx - offset;
+                        let target_bar = &active_bars[target_idx];
+                        let target_prev_close =
+                            (target_idx > 0).then(|| active_bars[target_idx - 1].close);
+                        self.read_builtin(series, target_bar, target_idx, target_prev_close)
                     };
                     push_checked(&mut stack, val, self.limits.max_stack_depth, span)?;
                 }
@@ -240,14 +290,17 @@ impl VmSession {
                     }
                 }
                 OpCode::InitPersistent { slot, skip_to } => {
-                    if bar_idx > 0 {
-                        let s = slot as usize;
-                        let prev = self
-                            .var_history
-                            .get(s)
-                            .and_then(|hist| hist.get(bar_idx - 1))
-                            .cloned()
-                            .unwrap_or(Value::Na);
+                    let s = slot as usize;
+                    if self.persistent_initialized.get(s).copied().unwrap_or(false) {
+                        let prev = if bar_idx > 0 {
+                            self.var_history
+                                .get(s)
+                                .and_then(|hist| hist.get(bar_idx - 1))
+                                .cloned()
+                                .unwrap_or(Value::Na)
+                        } else {
+                            current_vars.get(s).cloned().unwrap_or(Value::Na)
+                        };
                         if let Some(cell) = current_vars.get_mut(s) {
                             *cell = prev;
                         }
@@ -256,6 +309,8 @@ impl VmSession {
                         } else {
                             main_pc = skip_to as usize;
                         }
+                    } else if let Some(flag) = self.persistent_initialized.get_mut(s) {
+                        *flag = true;
                     }
                 }
                 OpCode::LoadLocal(slot) => {
@@ -273,6 +328,167 @@ impl VmSession {
                             *cell = v;
                         }
                     }
+                }
+                OpCode::InitPersistentLocal { slot, skip_to } => {
+                    if let Some(frame) = frames.last_mut() {
+                        let key = (frame.ctx_key, slot);
+                        if let Some(prev) = self.fn_persistent_vars.get(&key).cloned() {
+                            if let Some(cell) = frame.locals.get_mut(slot as usize) {
+                                *cell = prev;
+                            }
+                            frame.pc = skip_to as usize;
+                        }
+                    }
+                }
+                OpCode::StorePersistentLocal(slot) => {
+                    let v = stack.pop().unwrap_or(Value::Na);
+                    if let Some(frame) = frames.last_mut() {
+                        if let Some(cell) = frame.locals.get_mut(slot as usize) {
+                            *cell = v.clone();
+                        }
+                        self.fn_persistent_vars.insert((frame.ctx_key, slot), v);
+                    }
+                }
+                OpCode::MakeArray(count) => {
+                    let items = pop_args(&mut stack, count as usize);
+                    let arr = self.heap.alloc_array(items);
+                    push_checked(&mut stack, arr, self.limits.max_stack_depth, span)?;
+                }
+                OpCode::MakeTuple(count) => {
+                    let items = pop_args(&mut stack, count as usize);
+                    push_checked(
+                        &mut stack,
+                        Value::Tuple(items),
+                        self.limits.max_stack_depth,
+                        span,
+                    )?;
+                }
+                OpCode::UnpackTuple(count) => {
+                    let raw = stack.pop().unwrap_or(Value::Na);
+                    let n = count as usize;
+                    let elems = match raw {
+                        Value::Tuple(items) => items,
+                        other => vec![other],
+                    };
+                    for i in (0..n).rev() {
+                        let v = elems.get(i).cloned().unwrap_or(Value::Na);
+                        push_checked(&mut stack, v, self.limits.max_stack_depth, span)?;
+                    }
+                }
+                OpCode::ArrayLen => {
+                    let arr = stack.pop().unwrap_or(Value::Na);
+                    let len = self.heap.array_len(&arr);
+                    push_checked(
+                        &mut stack,
+                        Value::from_f64(len as f64),
+                        self.limits.max_stack_depth,
+                        span,
+                    )?;
+                }
+                OpCode::ArrayGet => {
+                    let idx = stack.pop().unwrap_or(Value::Na).as_i64().unwrap_or(-1);
+                    let arr = stack.pop().unwrap_or(Value::Na);
+                    let v = self.heap.array_get(&arr, idx);
+                    push_checked(&mut stack, v, self.limits.max_stack_depth, span)?;
+                }
+                OpCode::NewObject {
+                    type_idx,
+                    field_count,
+                } => {
+                    let field_values = pop_args(&mut stack, field_count as usize);
+                    let obj = self
+                        .program
+                        .type_schemas
+                        .get(type_idx as usize)
+                        .map_or(Value::Na, |schema| {
+                            self.heap.alloc_object(schema, field_values)
+                        });
+                    push_checked(&mut stack, obj, self.limits.max_stack_depth, span)?;
+                }
+                OpCode::GetField(name_const) => {
+                    let obj = stack.pop().unwrap_or(Value::Na);
+                    let field = const_str(&self.program, name_const);
+                    let val = self.heap.get_field(&obj, &field);
+                    push_checked(&mut stack, val, self.limits.max_stack_depth, span)?;
+                }
+                OpCode::SetField(name_const) => {
+                    let val = stack.pop().unwrap_or(Value::Na);
+                    let obj = stack.pop().unwrap_or(Value::Na);
+                    let field = const_str(&self.program, name_const);
+                    self.heap.set_field(&obj, &field, val);
+                }
+                OpCode::CallMethodKw {
+                    name_const,
+                    pos_argc,
+                    kw_argc,
+                } => {
+                    let kw = pop_kw_args(&mut stack, kw_argc as usize);
+                    let pos = pop_args(&mut stack, pos_argc as usize);
+                    let receiver = stack.pop().unwrap_or(Value::Na);
+                    let method = const_str(&self.program, name_const);
+                    let res = self.heap.call_method(&receiver, &method, &pos, &kw);
+                    push_checked(&mut stack, res, self.limits.max_stack_depth, span)?;
+                }
+                OpCode::CallHostKw {
+                    name_const,
+                    pos_argc,
+                    kw_argc,
+                } => {
+                    let kw = pop_kw_args(&mut stack, kw_argc as usize);
+                    let pos = pop_args(&mut stack, pos_argc as usize);
+                    let callee = const_str(&self.program, name_const);
+                    let res = match callee.as_str() {
+                        "timeframe.in_seconds" => {
+                            let secs = pos
+                                .first()
+                                .and_then(Value::as_str_opt)
+                                .map_or(self.bar_interval_secs, |tf| {
+                                    parse_timeframe_secs(tf, self.bar_interval_secs)
+                                });
+                            Value::from_f64(secs as f64)
+                        }
+                        "timeframe.change" => {
+                            let tf_secs = pos
+                                .first()
+                                .and_then(Value::as_str_opt)
+                                .map_or(self.bar_interval_secs, |tf| {
+                                    parse_timeframe_secs(tf, self.bar_interval_secs)
+                                });
+                            Value::Bool(timeframe_changed(tf_secs, prev_ts, bar.timestamp))
+                        }
+                        _ => self.heap.call_host(&callee, &pos, &kw),
+                    };
+                    push_checked(&mut stack, res, self.limits.max_stack_depth, span)?;
+                }
+                OpCode::RequestSecurity { fn_idx } => {
+                    if frames.len() >= self.limits.max_call_depth {
+                        return Err(Diagnostic::error(
+                            "E3002",
+                            format!("Maximum call depth exceeded ({})", self.limits.max_call_depth),
+                            span,
+                        ));
+                    }
+                    let tf_val = stack.pop().unwrap_or(Value::Na);
+                    let tf_secs = tf_val
+                        .as_str_opt()
+                        .map_or(self.bar_interval_secs, |s| {
+                            parse_timeframe_secs(s, self.bar_interval_secs)
+                        });
+                    self.htf_store.ensure_and_get(tf_secs, &self.bars);
+                    let fidx = fn_idx as usize;
+                    let func = &self.program.functions[fidx];
+                    let parent_ctx = frames
+                        .last()
+                        .map_or(0xcbf29ce484222325_u64, |f| f.ctx_key);
+                    let call_pc = frames.last().map_or(main_pc, |f| f.pc) as u64;
+                    let ctx_key = fnv_mix(fnv_mix(parent_ctx, fidx as u64), call_pc);
+                    frames.push(CallFrame {
+                        fn_idx: fidx,
+                        pc: 0,
+                        locals: vec![Value::Na; func.local_count as usize],
+                        ctx_key,
+                        htf_bars_tf: Some(tf_secs),
+                    });
                 }
                 OpCode::Unary(u) => {
                     let v = stack.pop().unwrap_or(Value::Na);
@@ -333,7 +549,9 @@ impl VmSession {
                             *cell = arg;
                         }
                     }
-                    let parent_ctx = frames.last().map_or(0xcbf29ce484222325_u64, |f| f.ctx_key);
+                    let parent_ctx = frames
+                        .last()
+                        .map_or(0xcbf29ce484222325_u64, |f| f.ctx_key);
                     let call_pc = frames.last().map_or(main_pc, |f| f.pc) as u64;
                     let ctx_key = fnv_mix(fnv_mix(parent_ctx, fidx as u64), call_pc);
                     frames.push(CallFrame {
@@ -341,6 +559,7 @@ impl VmSession {
                         pc: 0,
                         locals,
                         ctx_key,
+                        htf_bars_tf: None,
                     });
                 }
                 OpCode::Return => {
@@ -413,6 +632,17 @@ impl VmSession {
                         message: msg,
                     });
                 }
+                OpCode::EmitBarColor => {
+                    if let Some(color) = stack.pop().unwrap_or(Value::Na).as_str_opt() {
+                        if !color.trim().is_empty() {
+                            self.bar_colors.push(BarColor {
+                                index: bar_idx,
+                                timestamp: bar.timestamp,
+                                color: color.to_string(),
+                            });
+                        }
+                    }
+                }
             }
         }
 
@@ -429,6 +659,61 @@ impl VmSession {
             alerts: bar_alerts,
             instructions: bar_instructions,
         })
+    }
+
+    fn read_builtin(
+        &self,
+        series: BuiltinSeries,
+        bar: &Bar,
+        bar_idx: usize,
+        prev_close: Option<f64>,
+    ) -> Value {
+        let is_last = self
+            .total_bars
+            .is_some_and(|total| bar_idx + 1 >= total);
+        match series {
+            BuiltinSeries::Open => Value::from_f64(bar.open),
+            BuiltinSeries::High => Value::from_f64(bar.high),
+            BuiltinSeries::Low => Value::from_f64(bar.low),
+            BuiltinSeries::Close => Value::from_f64(bar.close),
+            BuiltinSeries::Volume => Value::from_f64(bar.volume),
+            BuiltinSeries::Hl2 => Value::from_f64((bar.high + bar.low) * 0.5),
+            BuiltinSeries::Hlc3 => Value::from_f64((bar.high + bar.low + bar.close) / 3.0),
+            BuiltinSeries::Ohlc4 => {
+                Value::from_f64((bar.open + bar.high + bar.low + bar.close) * 0.25)
+            }
+            BuiltinSeries::Time => Value::from_f64(bar.timestamp as f64),
+            BuiltinSeries::BarIndex => Value::from_f64(bar_idx as f64),
+            BuiltinSeries::Tr => {
+                let hl = bar.high - bar.low;
+                let tr = match prev_close {
+                    Some(pc) => hl.max((bar.high - pc).abs()).max((bar.low - pc).abs()),
+                    None => hl,
+                };
+                Value::from_f64(tr)
+            }
+            BuiltinSeries::LastBarIndex => {
+                let idx = self.total_bars.map_or(bar_idx, |t| t.saturating_sub(1));
+                Value::from_f64(idx as f64)
+            }
+            BuiltinSeries::LastBarTime => {
+                let ts = self.last_bar_time.unwrap_or(bar.timestamp);
+                Value::from_f64(ts as f64)
+            }
+            BuiltinSeries::BarIsFirst => Value::Bool(bar_idx == 0),
+            BuiltinSeries::BarIsLast | BuiltinSeries::BarIsLastConfirmedHistory => {
+                Value::Bool(is_last)
+            }
+            BuiltinSeries::BarIsRealtime => Value::Bool(false),
+            BuiltinSeries::BarIsConfirmed | BuiltinSeries::BarIsHistory => Value::Bool(true),
+            BuiltinSeries::TfIsDaily => Value::Bool(self.bar_interval_secs == 86_400),
+            BuiltinSeries::TfIsWeekly => Value::Bool(self.bar_interval_secs == 604_800),
+            BuiltinSeries::TfIsMonthly => {
+                Value::Bool(self.bar_interval_secs >= 2_419_200 && self.bar_interval_secs <= 2_678_400)
+            }
+            BuiltinSeries::TfIsIntraday => Value::Bool(self.bar_interval_secs < 86_400),
+            BuiltinSeries::SyminfoTickerId => Value::Str("CHART".to_string()),
+        }
     }
 }
 
@@ -455,6 +740,8 @@ pub fn run_bars(
         Ok(s) => s,
         Err(diag) => return ExecutionResult::failed(vec![diag], 0),
     };
+    let interval_secs = infer_bar_interval_secs(bars);
+    session.set_batch_context(bars.len(), bars[bars.len() - 1].timestamp, interval_secs);
 
     let mut plot_series: Vec<Vec<Option<f64>>> = session
         .plot_specs()
@@ -483,6 +770,10 @@ pub fn run_bars(
                     diagnostics: vec![diag],
                     plots: Vec::new(),
                     hlines: Vec::new(),
+                    lines: Vec::new(),
+                    boxes: Vec::new(),
+                    labels: Vec::new(),
+                    bar_colors: Vec::new(),
                     signals: Vec::new(),
                     alerts: Vec::new(),
                     backtest: None,
@@ -507,8 +798,9 @@ pub fn run_bars(
             values,
         })
         .collect();
-
+    let (lines, boxes, labels) = session.export_drawings();
     let backtest = simulate_backtest(bars, &all_signals, backtest_cfg);
+
     ExecutionResult {
         success: true,
         title: program.meta.title.clone(),
@@ -516,6 +808,10 @@ pub fn run_bars(
         diagnostics: Vec::new(),
         plots,
         hlines: session.hlines().to_vec(),
+        lines,
+        boxes,
+        labels,
+        bar_colors: session.bar_colors().to_vec(),
         signals: all_signals,
         alerts: all_alerts,
         backtest: Some(backtest),
@@ -553,6 +849,16 @@ fn pop_args(stack: &mut Vec<Value>, argc: usize) -> Vec<Value> {
     args
 }
 
+fn pop_kw_args(stack: &mut Vec<Value>, kw_argc: usize) -> HashMap<String, Value> {
+    let mut map = HashMap::with_capacity(kw_argc);
+    for _ in 0..kw_argc {
+        let val = stack.pop().unwrap_or(Value::Na);
+        let name = stack.pop().unwrap_or(Value::Na).into_display_string();
+        map.insert(name, val);
+    }
+    map
+}
+
 fn pop_offset(stack: &mut Vec<Value>, span: Option<Span>) -> Result<usize, Diagnostic> {
     let raw = stack.pop().unwrap_or(Value::Na);
     let Some(num) = raw.as_num() else {
@@ -578,21 +884,6 @@ fn const_str(program: &BytecodeProgram, idx: u16) -> String {
         Some(piavm_ir::Constant::Num(n)) => format!("{n}"),
         Some(piavm_ir::Constant::Bool(b)) => b.to_string(),
         _ => String::new(),
-    }
-}
-
-fn read_builtin(series: BuiltinSeries, bar: &Bar, bar_idx: usize) -> Value {
-    match series {
-        BuiltinSeries::Open => Value::from_f64(bar.open),
-        BuiltinSeries::High => Value::from_f64(bar.high),
-        BuiltinSeries::Low => Value::from_f64(bar.low),
-        BuiltinSeries::Close => Value::from_f64(bar.close),
-        BuiltinSeries::Volume => Value::from_f64(bar.volume),
-        BuiltinSeries::Hl2 => Value::from_f64((bar.high + bar.low) * 0.5),
-        BuiltinSeries::Hlc3 => Value::from_f64((bar.high + bar.low + bar.close) / 3.0),
-        BuiltinSeries::Ohlc4 => Value::from_f64((bar.open + bar.high + bar.low + bar.close) * 0.25),
-        BuiltinSeries::Time => Value::from_f64(bar.timestamp as f64),
-        BuiltinSeries::BarIndex => Value::from_f64(bar_idx as f64),
     }
 }
 
@@ -647,13 +938,34 @@ fn eval_binary(op: BinaryOp, lhs: &Value, rhs: &Value) -> Value {
 
 fn eval_math(op: MathOp, args: &[Value]) -> Value {
     match op {
-        MathOp::Abs => args.first().and_then(Value::as_num).map_or(Value::Na, |v| Value::from_f64(v.abs())),
-        MathOp::Sqrt => args.first().and_then(Value::as_num).map_or(Value::Na, |v| Value::from_f64(v.sqrt())),
-        MathOp::Log => args.first().and_then(Value::as_num).map_or(Value::Na, |v| Value::from_f64(v.ln())),
-        MathOp::Exp => args.first().and_then(Value::as_num).map_or(Value::Na, |v| Value::from_f64(v.exp())),
-        MathOp::Round => args.first().and_then(Value::as_num).map_or(Value::Na, |v| Value::from_f64(v.round())),
-        MathOp::Floor => args.first().and_then(Value::as_num).map_or(Value::Na, |v| Value::from_f64(v.floor())),
-        MathOp::Ceil => args.first().and_then(Value::as_num).map_or(Value::Na, |v| Value::from_f64(v.ceil())),
+        MathOp::Abs => args
+            .first()
+            .and_then(Value::as_num)
+            .map_or(Value::Na, |v| Value::from_f64(v.abs())),
+        MathOp::Sqrt => args
+            .first()
+            .and_then(Value::as_num)
+            .map_or(Value::Na, |v| Value::from_f64(v.sqrt())),
+        MathOp::Log => args
+            .first()
+            .and_then(Value::as_num)
+            .map_or(Value::Na, |v| Value::from_f64(v.ln())),
+        MathOp::Exp => args
+            .first()
+            .and_then(Value::as_num)
+            .map_or(Value::Na, |v| Value::from_f64(v.exp())),
+        MathOp::Round => args
+            .first()
+            .and_then(Value::as_num)
+            .map_or(Value::Na, |v| Value::from_f64(v.round())),
+        MathOp::Floor => args
+            .first()
+            .and_then(Value::as_num)
+            .map_or(Value::Na, |v| Value::from_f64(v.floor())),
+        MathOp::Ceil => args
+            .first()
+            .and_then(Value::as_num)
+            .map_or(Value::Na, |v| Value::from_f64(v.ceil())),
         MathOp::Pow => match (
             args.first().and_then(Value::as_num),
             args.get(1).and_then(Value::as_num),
@@ -742,6 +1054,7 @@ mod tests {
         let s = Span::new(1, 1, 1);
         let program = Program {
             meta: ScriptMeta::default(),
+            types: vec![],
             functions: vec![],
             body: vec![Stmt::While {
                 cond: Expr::Bool(true, s),
@@ -764,6 +1077,7 @@ mod tests {
         let s = Span::new(1, 1, 1);
         let program = Program {
             meta: ScriptMeta::default(),
+            types: vec![],
             functions: vec![],
             body: vec![
                 Stmt::Let {
@@ -800,6 +1114,7 @@ mod tests {
         let s = Span::new(1, 1, 1);
         let program = Program {
             meta: ScriptMeta::default(),
+            types: vec![],
             functions: vec![],
             body: vec![Stmt::Plot {
                 expr: Expr::Call {

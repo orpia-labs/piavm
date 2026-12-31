@@ -142,7 +142,7 @@ impl Default for ExecutionLimits {
             max_total_instructions: 50_000_000,
             max_call_depth: 32,
             max_stack_depth: 512,
-            max_series_slots: 256,
+            max_series_slots: 512,
             max_plots: 64,
             max_bars: 500_000,
         }
@@ -169,6 +169,101 @@ impl Default for BacktestConfig {
             fill_on_next_open: false,
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LineStyle {
+    #[default]
+    Solid,
+    Dashed,
+    Dotted,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExtendMode {
+    #[default]
+    None,
+    Right,
+    Left,
+    Both,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LabelStyle {
+    #[default]
+    None,
+    Up,
+    Down,
+    Left,
+    Right,
+    Center,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LabelSize {
+    Tiny,
+    #[default]
+    Small,
+    Normal,
+    Large,
+    Huge,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChartLine {
+    pub id: u32,
+    pub x1_time: i64,
+    pub y1: f64,
+    pub x2_time: i64,
+    pub y2: f64,
+    pub color: String,
+    pub style: LineStyle,
+    pub width: f32,
+    pub extend: ExtendMode,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChartBox {
+    pub id: u32,
+    pub left_time: i64,
+    pub top: f64,
+    pub right_time: i64,
+    pub bottom: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border_color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bg_color: Option<String>,
+    pub border_style: LineStyle,
+    pub border_width: f32,
+    pub extend: ExtendMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_color: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChartLabel {
+    pub id: u32,
+    pub time: i64,
+    pub price: f64,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    pub text_color: String,
+    pub style: LabelStyle,
+    pub size: LabelSize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BarColor {
+    pub index: usize,
+    pub timestamp: i64,
+    pub color: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -290,6 +385,14 @@ pub struct ExecutionResult {
     pub diagnostics: Vec<Diagnostic>,
     pub plots: Vec<Plot>,
     pub hlines: Vec<HLine>,
+    #[serde(default)]
+    pub lines: Vec<ChartLine>,
+    #[serde(default)]
+    pub boxes: Vec<ChartBox>,
+    #[serde(default)]
+    pub labels: Vec<ChartLabel>,
+    #[serde(default)]
+    pub bar_colors: Vec<BarColor>,
     pub signals: Vec<Signal>,
     pub alerts: Vec<Alert>,
     pub backtest: Option<BacktestReport>,
@@ -305,6 +408,10 @@ impl ExecutionResult {
             diagnostics,
             plots: Vec::new(),
             hlines: Vec::new(),
+            lines: Vec::new(),
+            boxes: Vec::new(),
+            labels: Vec::new(),
+            bar_colors: Vec::new(),
             signals: Vec::new(),
             alerts: Vec::new(),
             backtest: None,

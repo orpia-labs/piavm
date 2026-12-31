@@ -1,7 +1,7 @@
 //! Recursive-descent + Pratt parser lowering native PiaScript tokens into PiaVM IR.
 
 use piavm_abi::{Diagnostic, SignalAction, SourceLanguage, Span};
-use piavm_ir::{BinaryOp, CallArg, Expr, FnDef, Program, ScriptMeta, Stmt, UnaryOp};
+use piavm_ir::{BinaryOp, CallArg, Expr, FnDef, FnParam, Program, ScriptMeta, Stmt, UnaryOp};
 
 use crate::lexer::{Token, TokenKind};
 
@@ -46,6 +46,7 @@ pub fn parse_tokens(tokens: &[Token]) -> Result<Program, Vec<Diagnostic>> {
             language: SourceLanguage::Pia,
             ..Default::default()
         },
+        types: Vec::new(),
         functions,
         body,
     })
@@ -123,7 +124,7 @@ impl<'a> Parser<'a> {
         let mut params = Vec::new();
         while !self.at_eof() && !self.check(&TokenKind::RParen) {
             match self.advance().kind {
-                TokenKind::Ident(pn) => params.push(pn),
+                TokenKind::Ident(pn) => params.push(FnParam::required(pn)),
                 _ => {
                     self.errors.push(Diagnostic::error(
                         "E0102",

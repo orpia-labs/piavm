@@ -15,6 +15,20 @@ pub enum BuiltinSeries {
     Ohlc4,
     Time,
     BarIndex,
+    Tr,
+    LastBarIndex,
+    LastBarTime,
+    BarIsFirst,
+    BarIsLast,
+    BarIsLastConfirmedHistory,
+    BarIsRealtime,
+    BarIsConfirmed,
+    BarIsHistory,
+    TfIsDaily,
+    TfIsWeekly,
+    TfIsMonthly,
+    TfIsIntraday,
+    SyminfoTickerId,
 }
 
 impl BuiltinSeries {
@@ -30,6 +44,20 @@ impl BuiltinSeries {
             "ohlc4" => Some(Self::Ohlc4),
             "time" => Some(Self::Time),
             "bar_index" => Some(Self::BarIndex),
+            "ta.tr" => Some(Self::Tr),
+            "last_bar_index" => Some(Self::LastBarIndex),
+            "last_bar_time" => Some(Self::LastBarTime),
+            "barstate.isfirst" => Some(Self::BarIsFirst),
+            "barstate.islast" => Some(Self::BarIsLast),
+            "barstate.islastconfirmedhistory" => Some(Self::BarIsLastConfirmedHistory),
+            "barstate.isrealtime" => Some(Self::BarIsRealtime),
+            "barstate.isconfirmed" => Some(Self::BarIsConfirmed),
+            "barstate.ishistory" => Some(Self::BarIsHistory),
+            "timeframe.isdaily" => Some(Self::TfIsDaily),
+            "timeframe.isweekly" => Some(Self::TfIsWeekly),
+            "timeframe.ismonthly" => Some(Self::TfIsMonthly),
+            "timeframe.isintraday" => Some(Self::TfIsIntraday),
+            "syminfo.tickerid" | "syminfo.ticker" => Some(Self::SyminfoTickerId),
             _ => None,
         }
     }
@@ -46,6 +74,20 @@ impl BuiltinSeries {
             Self::Ohlc4 => "ohlc4",
             Self::Time => "time",
             Self::BarIndex => "bar_index",
+            Self::Tr => "ta.tr",
+            Self::LastBarIndex => "last_bar_index",
+            Self::LastBarTime => "last_bar_time",
+            Self::BarIsFirst => "barstate.isfirst",
+            Self::BarIsLast => "barstate.islast",
+            Self::BarIsLastConfirmedHistory => "barstate.islastconfirmedhistory",
+            Self::BarIsRealtime => "barstate.isrealtime",
+            Self::BarIsConfirmed => "barstate.isconfirmed",
+            Self::BarIsHistory => "barstate.ishistory",
+            Self::TfIsDaily => "timeframe.isdaily",
+            Self::TfIsWeekly => "timeframe.isweekly",
+            Self::TfIsMonthly => "timeframe.ismonthly",
+            Self::TfIsIntraday => "timeframe.isintraday",
+            Self::SyminfoTickerId => "syminfo.tickerid",
         }
     }
 }
@@ -69,6 +111,7 @@ pub enum TaOp {
     MacdHist,
     Atr,
     Tr,
+    Cum,
     Stdev,
     BbUpper,
     BbLower,
@@ -97,6 +140,7 @@ impl TaOp {
             "macd_hist" => Some(Self::MacdHist),
             "atr" => Some(Self::Atr),
             "tr" => Some(Self::Tr),
+            "cum" => Some(Self::Cum),
             "stdev" => Some(Self::Stdev),
             "bb_upper" => Some(Self::BbUpper),
             "bb_lower" => Some(Self::BbLower),
@@ -116,16 +160,16 @@ impl TaOp {
         match self {
             Self::Tr => (0, 0),
             Self::Vwap => (0, 1),
-            Self::Atr => (1, 1),
-            Self::Change | Self::Roc | Self::Rising | Self::Falling => (1, 2),
+            Self::Atr | Self::Cum => (1, 1),
+            Self::Change | Self::Roc | Self::Rising | Self::Falling | Self::Highest | Self::Lowest => {
+                (1, 2)
+            }
             Self::Sma
             | Self::Ema
             | Self::Rma
             | Self::Wma
             | Self::Rsi
             | Self::Stdev
-            | Self::Highest
-            | Self::Lowest
             | Self::Crossover
             | Self::Crossunder => (2, 2),
             Self::Macd | Self::BbUpper | Self::BbLower => (3, 3),
@@ -146,6 +190,7 @@ impl TaOp {
             Self::MacdHist => "ta.macd_hist",
             Self::Atr => "ta.atr",
             Self::Tr => "ta.tr",
+            Self::Cum => "ta.cum",
             Self::Stdev => "ta.stdev",
             Self::BbUpper => "ta.bb_upper",
             Self::BbLower => "ta.bb_lower",
@@ -209,7 +254,14 @@ impl MathOp {
 
     pub const fn arity(self) -> (usize, usize) {
         match self {
-            Self::Abs | Self::Sqrt | Self::Log | Self::Exp | Self::Round | Self::Floor | Self::Ceil | Self::IsNa => (1, 1),
+            Self::Abs
+            | Self::Sqrt
+            | Self::Log
+            | Self::Exp
+            | Self::Round
+            | Self::Floor
+            | Self::Ceil
+            | Self::IsNa => (1, 1),
             Self::Nz => (1, 2),
             Self::Pow => (2, 2),
             Self::Clamp => (3, 3),

@@ -227,6 +227,7 @@ struct TaSlotState {
     cross: CrossState,
     cum_pv: f64,
     cum_vol: f64,
+    cum_sum: f64,
     history: VecDeque<f64>,
 }
 
@@ -347,6 +348,12 @@ impl TaBank {
                 hist.map_or(Value::Na, Value::from_f64)
             }
             TaOp::Tr => Value::from_f64(true_range(bar, prev_close)),
+            TaOp::Cum => {
+                if let Some(src) = args.first().and_then(Value::as_num) {
+                    state.cum_sum += src;
+                }
+                Value::from_f64(state.cum_sum)
+            }
             TaOp::Atr => {
                 let len = as_len(args.first());
                 let tr = true_range(bar, prev_close);
@@ -382,18 +389,26 @@ impl TaBank {
                 }
             }
             TaOp::Highest => {
-                let Some(src) = args.first().and_then(Value::as_num) else {
-                    return Value::Na;
+                let (src, len) = if args.len() == 1 {
+                    (bar.high, as_len(args.first()))
+                } else {
+                    let Some(s) = args.first().and_then(Value::as_num) else {
+                        return Value::Na;
+                    };
+                    (s, as_len(args.get(1)))
                 };
-                let len = as_len(args.get(1));
                 state.window.push(src, len);
                 state.window.max(len).map_or(Value::Na, Value::from_f64)
             }
             TaOp::Lowest => {
-                let Some(src) = args.first().and_then(Value::as_num) else {
-                    return Value::Na;
+                let (src, len) = if args.len() == 1 {
+                    (bar.low, as_len(args.first()))
+                } else {
+                    let Some(s) = args.first().and_then(Value::as_num) else {
+                        return Value::Na;
+                    };
+                    (s, as_len(args.get(1)))
                 };
-                let len = as_len(args.get(1));
                 state.window.push(src, len);
                 state.window.min(len).map_or(Value::Na, Value::from_f64)
             }
@@ -427,6 +442,7 @@ impl TaBank {
                     args.first().and_then(Value::as_num),
                     args.get(1).and_then(Value::as_num),
                 ) else {
+                    state.cross.prev = None;
                     return Value::Bool(false);
                 };
                 Value::Bool(state.cross.step(a, b, op == TaOp::Crossover))
